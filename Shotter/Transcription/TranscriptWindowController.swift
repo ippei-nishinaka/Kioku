@@ -14,6 +14,16 @@ final class TranscriptViewModel: ObservableObject {
     init(videoURL: URL) {
         self.videoURL = videoURL
         reload()
+        #if DEBUG
+        // --debug-transcript-search <語> / --debug-transcript-speaker <話者のキー> で、絞り込んだ状態で開く（見た目の確認用）。
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--debug-transcript-search"), arguments.indices.contains(index + 1) {
+            searchText = arguments[index + 1]
+        }
+        if let index = arguments.firstIndex(of: "--debug-transcript-speaker"), arguments.indices.contains(index + 1) {
+            speakerFilter = [arguments[index + 1]]
+        }
+        #endif
     }
 
     func reload() {
@@ -22,6 +32,55 @@ final class TranscriptViewModel: ObservableObject {
 
     var turns: [Turn] {
         transcript?.groupedTurns() ?? []
+    }
+
+    // MARK: 検索・絞り込み
+
+    /// 検索欄の文字。空白（全角も）で区切った語をすべて含む発言だけを出す。
+    @Published var searchText = ""
+    /// 出す話者。空ならすべての話者。
+    @Published var speakerFilter: Set<String> = []
+
+    var searchTerms: [String] {
+        searchText.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+    }
+
+    var isFiltering: Bool {
+        !searchTerms.isEmpty || !speakerFilter.isEmpty
+    }
+
+    /// 検索と話者の絞り込みに合う発言。
+    var visibleTurns: [Turn] {
+        let terms = searchTerms
+        return turns.filter { turn in
+            (speakerFilter.isEmpty || speakerFilter.contains(turn.speakerKey))
+                && terms.allSatisfy { Self.range(of: $0, in: turn.text, from: turn.text.startIndex) != nil }
+        }
+    }
+
+    func clearFilters() {
+        searchText = ""
+        speakerFilter = []
+    }
+
+    /// 検索の語に色を付けた発言。
+    func highlighted(_ text: String) -> AttributedString {
+        var attributed = AttributedString(text)
+        for term in searchTerms {
+            var start = text.startIndex
+            while let range = Self.range(of: term, in: text, from: start) {
+                if let attributedRange = Range(range, in: attributed) {
+                    attributed[attributedRange].backgroundColor = Color.yellow.opacity(0.45)
+                }
+                start = range.upperBound
+            }
+        }
+        return attributed
+    }
+
+    /// 大文字・小文字、全角・半角の違いは無視して探す。
+    private static func range(of term: String, in text: String, from start: String.Index) -> Range<String.Index>? {
+        text.range(of: term, options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], range: start..<text.endIndex)
     }
 
     func color(for key: String) -> Color {
@@ -113,6 +172,7 @@ struct TranscriptView: View {
     @State private var draftName = ""
     @State private var registersVoiceprint = true
     @State private var confirmsRedo = false
+    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -176,6 +236,10 @@ struct TranscriptView: View {
                     .foregroundStyle(.secondary)
             }
 
+            if job == nil, let transcript = model.transcript, !transcript.segments.isEmpty {
+                filterBar(transcript)
+            }
+
             if let notes = model.transcript?.notes, !notes.isEmpty {
                 ForEach(notes, id: \.self) { note in
                     Label(note, systemImage: "exclamationmark.triangle.fill")
@@ -190,6 +254,81 @@ struct TranscriptView: View {
             Button("キャンセル", role: .cancel) {}
         } message: {
             Text("つけた名前（登録した声紋は残ります）や、付け替えた話者は元に戻ります。")
+        }
+    }
+
+    /// 検索欄・話者の絞り込み・件数。
+    private func filterBar(_ transcript: Transcript) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("発言を検索", text: $model.searchText)
+                    .textFieldStyle(.plain)
+                    .focused($isSearchFocused)
+                    .onExitCommand { model.searchText = "" }
+                if !model.searchText.isEmpty {
+                    Button { model.searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("検索をやめる")
+                }
+            }
+            .font(.system(size: 12))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .frame(maxWidth: 260)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.1))
+            )
+            .help("空白で区切ると、すべての語を含む発言に絞り込みます")
+            .background(
+                // ⌘F で検索欄へ。
+                Button("") { isSearchFocused = true }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .hidden()
+            )
+
+            Menu {
+                Button("すべての話者") { model.speakerFilter = [] }
+                    .disabled(model.speakerFilter.isEmpty)
+                Divider()
+                ForEach(transcript.speakers) { speaker in
+                    Toggle(speaker.name, isOn: Binding(
+                        get: { model.speakerFilter.contains(speaker.key) },
+                        set: { isOn in
+                            if isOn { model.speakerFilter.insert(speaker.key) } else { model.speakerFilter.remove(speaker.key) }
+                        }
+                    ))
+                }
+            } label: {
+                Label(speakerFilterTitle(transcript), systemImage: "person.2")
+            }
+            .fixedSize()
+            .help("選んだ人の発言だけを出します（いくつでも選べます）")
+
+            Spacer(minLength: 0)
+
+            if model.isFiltering {
+                Text("\(model.visibleTurns.count) / \(model.turns.count) 件")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button("解除") { model.clearFilters() }
+                    .controlSize(.small)
+                    .help("検索と話者の絞り込みをやめて、すべての発言を出す")
+            }
+        }
+    }
+
+    private func speakerFilterTitle(_ transcript: Transcript) -> String {
+        let names = transcript.speakers.filter { model.speakerFilter.contains($0.key) }.map(\.name)
+        switch names.count {
+        case 0:  return "すべての話者"
+        case 1:  return names[0]
+        default: return "\(names[0]) ほか \(names.count - 1) 人"
         }
     }
 
@@ -212,6 +351,8 @@ struct TranscriptView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Capsule().fill(Color.primary.opacity(0.06)))
+            // 話者で絞り込んでいるときは、出していない人を薄くする。
+            .opacity(model.speakerFilter.isEmpty || model.speakerFilter.contains(speaker.key) ? 1 : 0.4)
         }
         .buttonStyle(.plain)
         .popover(isPresented: Binding(
@@ -268,6 +409,17 @@ struct TranscriptView: View {
         } else if let transcript = model.transcript {
             if transcript.segments.isEmpty {
                 emptyMessage("発言が見つかりませんでした。", detail: "音が小さすぎるか、設定の言語（\(TranscriptionLanguage(rawValue: transcript.language)?.title ?? transcript.language)）と違う言葉の可能性があります。")
+            } else if model.visibleTurns.isEmpty {
+                VStack(spacing: 8) {
+                    Spacer()
+                    Text("条件に合う発言はありません。").font(.system(size: 13, weight: .medium))
+                    Text("検索の語や、選んだ話者を変えてみてください。").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Button("絞り込みを解除") { model.clearFilters() }
+                        .padding(.top, 4)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+                .padding()
             } else {
                 turnList(transcript)
             }
@@ -303,7 +455,7 @@ struct TranscriptView: View {
     private func turnList(_ transcript: Transcript) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(model.turns) { turn in
+                ForEach(model.visibleTurns) { turn in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Button(Transcript.clock(turn.start)) {
                             VideoEditorWindowController.present(url: model.videoURL, at: turn.start)
@@ -317,7 +469,7 @@ struct TranscriptView: View {
                             Text(transcript.speakerName(for: turn.speakerKey))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(model.color(for: turn.speakerKey))
-                            Text(turn.text)
+                            Text(model.searchTerms.isEmpty ? AttributedString(turn.text) : model.highlighted(turn.text))
                                 .font(.system(size: 13))
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -325,6 +477,7 @@ struct TranscriptView: View {
                         Spacer(minLength: 0)
                     }
                     .contextMenu {
+                        Button("この人の発言だけ表示") { model.speakerFilter = [turn.speakerKey] }
                         Menu("話者を変更") {
                             ForEach(transcript.speakers) { speaker in
                                 Button(speaker.name) { model.reassign(turn, to: speaker.key) }
