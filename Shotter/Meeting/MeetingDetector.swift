@@ -134,10 +134,10 @@ final class MeetingDetector {
             kind: .start,
             title: "\(meeting.service.title) の会議を収録しますか？",
             message: "会議のウィンドウを、相手の声（\(meeting.appName) の音）と自分のマイクの声を入れて収録します。"
-                + (Preferences.autoTranscription == .never ? "" : "終わったら文字起こしもします。"),
+                + "音や画質を確かめる画面を出してから始めます。",
             symbolName: "video.badge.waveform",
             buttons: [
-                .init(title: "収録する", isDefault: true) {
+                .init(title: "収録の準備", isDefault: true) {
                     RecordingCoordinator.shared.startMeetingRecording(meeting)
                 },
                 .init(title: "今回はしない") {},

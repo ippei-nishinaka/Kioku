@@ -300,6 +300,7 @@ extension DebugSupport {
 
     /// `--debug-recording-bar <フォルダ>` で、テスト用のウィンドウに本物の収録前のバー・赤い枠・暗転を出し、
     /// 途中でウィンドウを大きくして、前後の画面（ウィンドウの周り）を PNG に書き出す。
+    /// `--debug-meeting-bar` も付けると、会議の検出から出すとき（Zoom の会議）の見た目にする。
     @MainActor
     static func dumpRecordingSetupBarAndQuit() {
         guard let folder = stringArgument(named: "--debug-recording-bar") else { NSApp.terminate(nil); return }
@@ -330,7 +331,8 @@ extension DebugSupport {
                     _ = await RecordingSetupPanel.run(
                         windowID: CGWindowID(window.windowNumber),
                         initialFrame: window.frame,
-                        appName: "収録テスト"
+                        appName: "収録テスト",
+                        meetingServiceTitle: CommandLine.arguments.contains("--debug-meeting-bar") ? "Zoom" : nil
                     )
                 }
 

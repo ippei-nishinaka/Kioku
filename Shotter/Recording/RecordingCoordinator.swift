@@ -43,7 +43,7 @@ final class RecordingCoordinator: ObservableObject {
     /// 会議の検出から始めた収録なら、その会議。終わりの確認と、収録後の自動文字起こしに使う。
     @Published private(set) var meetingContext: DetectedMeeting?
 
-    /// 収録を終えたら文字起こしするか。収録前のバー（会議なら設定）で決める。
+    /// 収録を終えたら文字起こしするか。収録前のバーで決める。
     private var transcribesAfterRecording = false
 
     /// 予約の取り消し・今すぐ開始を待機中のループへ伝える。
@@ -125,8 +125,9 @@ final class RecordingCoordinator: ObservableObject {
         }
     }
 
-    /// 会議の検出から呼ぶ。ウィンドウ選択と収録前のバーを飛ばし、会議のウィンドウを
-    /// 相手の声（そのアプリの音）と自分のマイクを入れて収録する。
+    /// 会議の検出から呼ぶ。ウィンドウ選択を飛ばし、会議のウィンドウで収録前のバーを出す。
+    /// バーは相手の声（そのアプリの音）・自分のマイク・文字起こしを入れた状態で出し、
+    /// 確かめて「収録開始」を押してから収録する。
     func startMeetingRecording(_ meeting: DetectedMeeting) {
         guard state == .idle, !CaptureCoordinator.shared.isBusy else {
             NSSound.beep()
@@ -147,24 +148,30 @@ final class RecordingCoordinator: ObservableObject {
 
         CaptureThumbnailPresenter.dismissImmediately()
         state = .preparing
+        // バーを出している間も、会議の検出が「収録しますか？」をもう一度出さないよう先に入れておく。
         meetingContext = meeting
-        transcribesAfterRecording = Preferences.autoTranscription != .never
-
-        // 文字起こしで自分と相手を分けられるよう、音とマイクは設定によらず入れる。
-        // 音の範囲（そのアプリだけ／Mac 全体）と画質・マイクの機器は設定に従う。
-        var meetingOptions = Preferences.recordingOptions
-        meetingOptions.recordsSystemAudio = true
-        meetingOptions.recordsMicrophone = true
 
         Task { [weak self] in
             guard let self else { return }
             do {
+                guard let setup = await RecordingSetupPanel.run(
+                    windowID: meeting.windowID,
+                    initialFrame: frame,
+                    appName: meeting.appName,
+                    meetingServiceTitle: meeting.service.title
+                ) else {
+                    self.meetingContext = nil
+                    self.state = .idle
+                    return
+                }
+
+                self.transcribesAfterRecording = setup.transcribes
                 try await self.proceed(
                     windowID: meeting.windowID,
                     appName: meeting.appName,
-                    frame: frame,
-                    schedule: .immediate,
-                    optionsOverride: meetingOptions
+                    frame: setup.frame,
+                    schedule: setup.schedule,
+                    optionsOverride: setup.options
                 )
                 if self.state == .idle { self.meetingContext = nil }
             } catch {
@@ -303,7 +310,7 @@ final class RecordingCoordinator: ObservableObject {
     }
 
     /// 収録前のバーで決めたあと。予約なら時刻まで待ち、それから収録を始める。
-    /// - Parameter optionsOverride: 収録前のバーの設定（Preferences）の代わりに使う設定。会議の収録で使う。
+    /// - Parameter optionsOverride: 設定（Preferences）の代わりに使う設定。会議の収録で、バーで選んだ内容を渡す。
     func proceed(
         windowID: CGWindowID,
         appName: String,
