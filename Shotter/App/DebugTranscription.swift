@@ -206,7 +206,24 @@ extension DebugSupport {
         log("画面収録の権限: \(CGPreflightScreenCaptureAccess())")
         log("マイク使用中: \(MeetingDetector.isMicrophoneInUse())")
         let meetings = MeetingDetector.detectMeetings()
-        log(meetings.isEmpty ? "会議: なし" : meetings.map { "会議: \($0.service.title) / \($0.appName) / \($0.windowTitle) / #\($0.windowID)" }.joined(separator: "\n"))
+        log(meetings.isEmpty ? "会議: なし" : meetings.map { "会議: \($0.service.title) / \($0.appName) / \($0.windowTitle) / #\($0.windowID) → 会議名「\($0.meetingName)」" }.joined(separator: "\n"))
+
+        // ウィンドウ名から会議名を取り出す処理の確認（ファイル名に使う）。
+        let samples: [(MeetingService, String)] = [
+            (.zoom, "NEC Squad Weekly Sync"),
+            (.zoom, "Zoom Meeting"),
+            (.zoom, "Zoom ミーティング 40 分"),
+            (.teams, "Japan CEG Weekly Knowledge Sharing"),
+            (.teams, "週次定例 | Microsoft Teams"),
+            (.teams, "会議 | 週次定例 | Microsoft Teams"),
+            (.teams, "Microsoft Teams"),
+            (.meet, "Meet - abc-defg-hij"),
+            (.meet, "Meet – abc-defg-hij - Google Chrome"),
+            (.meet, "Meet: 1on1 / 田中"),
+        ]
+        for (service, title) in samples {
+            log("名前: \(service.title) 「\(title)」→「\(DetectedMeeting.meetingName(fromWindowTitle: title, service: service) ?? "（なし→\(service.title)）")」")
+        }
         NSApp.terminate(nil)
     }
 }

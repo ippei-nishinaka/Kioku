@@ -43,6 +43,9 @@ final class RecordingCoordinator: ObservableObject {
     /// 会議の検出から始めた収録なら、その会議。終わりの確認と、収録後の自動文字起こしに使う。
     @Published private(set) var meetingContext: DetectedMeeting?
 
+    /// 会議の収録なら会議名。保存するファイルの名前に使う（`YYMMDDHHMMSS 会議名.mov`）。
+    private var recordingTitle: String?
+
     /// 収録を終えたら文字起こしするか。収録前のバー（会議なら設定）で決める。
     private var transcribesAfterRecording = false
 
@@ -148,6 +151,7 @@ final class RecordingCoordinator: ObservableObject {
         CaptureThumbnailPresenter.dismissImmediately()
         state = .preparing
         meetingContext = meeting
+        recordingTitle = meeting.meetingName
         transcribesAfterRecording = Preferences.autoTranscription != .never
 
         // 文字起こしで自分と相手を分けられるよう、音とマイクは設定によらず入れる。
@@ -202,7 +206,8 @@ final class RecordingCoordinator: ObservableObject {
             hasSystemAudio: options.recordsSystemAudio,
             hasMicrophone: options.recordsMicrophone,
             pointScale: recorder.pointScale,
-            date: recordingStartDate
+            date: recordingStartDate,
+            title: recordingTitle
         )
         return (url, result)
     }
@@ -241,6 +246,7 @@ final class RecordingCoordinator: ObservableObject {
             self.targetAppName = nil
             self.scheduledStop = nil
             self.meetingContext = nil
+            self.recordingTitle = nil
             self.transcribesAfterRecording = false
             self.state = .idle
             self.elapsed = 0
@@ -289,6 +295,8 @@ final class RecordingCoordinator: ObservableObject {
 
         state = .preparing
         let appName = window.owningApplication?.applicationName ?? "ウィンドウ"
+        // 手で選んだウィンドウが会議のものなら、会議から始めたときと同じく会議名のファイル名にする。
+        recordingTitle = MeetingDetector.detectMeetings().first { $0.windowID == windowID }?.meetingName
         guard let setup = await RecordingSetupPanel.run(
             windowID: windowID,
             initialFrame: selection.rect,
@@ -461,6 +469,7 @@ final class RecordingCoordinator: ObservableObject {
         stopTicker()
         recorder = nil
         meetingContext = nil
+        recordingTitle = nil
         transcribesAfterRecording = false
         resetSchedule()
         state = .idle
