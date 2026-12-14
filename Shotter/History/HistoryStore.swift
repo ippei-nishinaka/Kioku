@@ -91,6 +91,8 @@ final class HistoryStore: ObservableObject {
 
     private let fileManager = FileManager.default
     private var thumbnailCache: [String: NSImage] = [:]
+    /// 検索用の文字起こしの本文（動画のパスごと）。検索するたびに JSON を読まないよう、一度読んだら覚えておく。
+    private var transcriptTextCache: [String: String] = [:]
 
     private init() {}
 
@@ -536,12 +538,67 @@ final class HistoryStore: ObservableObject {
         guard let data = try? encoder.encode(transcript),
               (try? data.write(to: transcriptURL(for: videoURL), options: .atomic)) != nil
         else { return false }
+        transcriptTextCache[videoURL.standardizedFileURL.path] = Self.searchableText(of: transcript)
         // 履歴の一覧の印を付ける。
         let key = videoURL.standardizedFileURL
         if let index = items.firstIndex(where: { $0.url.standardizedFileURL == key }), !items[index].hasTranscript {
             items[index].hasTranscript = true
         }
         return true
+    }
+
+    // MARK: - 検索
+
+    /// 検索の語に合うか。空白で区切った語がすべて、名前・日付・文字起こしの本文のどこかに入っていれば合う。
+    /// 大文字・小文字、全角・半角の違いは無視する。
+    func matches(_ item: HistoryItem, query: HistorySearchQuery) -> Bool {
+        guard !query.isEmpty else { return true }
+        let metadata = Self.searchableMetadata(of: item)
+        let transcript = transcriptText(for: item)
+        return query.terms.allSatisfy { term in
+            HistorySearchQuery.contains(metadata, term) || transcript.map { HistorySearchQuery.contains($0, term) } == true
+        }
+    }
+
+    /// 名前や日付では合わず、文字起こしの本文で合った語があれば、その語を含む発言（一覧に添えて見せる）。
+    func transcriptSnippet(for item: HistoryItem, query: HistorySearchQuery) -> String? {
+        guard !query.isEmpty, item.hasTranscript else { return nil }
+        let metadata = Self.searchableMetadata(of: item)
+        guard let term = query.terms.first(where: { !HistorySearchQuery.contains(metadata, $0) }),
+              let text = transcriptText(for: item)
+        else { return nil }
+        // 1 行目は話者の名前の一覧なので、発言の行を優先する。
+        let lines = text.split(separator: "\n").map(String.init)
+        return lines.dropFirst().first { HistorySearchQuery.contains($0, term) }
+            ?? lines.first { HistorySearchQuery.contains($0, term) }.map { "話者: \($0)" }
+    }
+
+    /// 文字起こしの本文（話者の名前と発言を 1 行ずつ）。文字起こしの無い動画・画像は nil。
+    private func transcriptText(for item: HistoryItem) -> String? {
+        guard item.kind == .video, item.hasTranscript else { return nil }
+        let key = item.url.standardizedFileURL.path
+        if let cached = transcriptTextCache[key] { return cached }
+        guard let transcript = loadTranscript(for: item.url) else { return nil }
+        let text = Self.searchableText(of: transcript)
+        transcriptTextCache[key] = text
+        return text
+    }
+
+    private static func searchableText(of transcript: Transcript) -> String {
+        let names = transcript.speakers.map(\.name).joined(separator: " ")
+        let lines = transcript.groupedTurns().map { "\(transcript.speakerName(for: $0.speakerKey))：\($0.text)" }
+        return ([names] + lines).joined(separator: "\n")
+    }
+
+    /// 名前・ファイル名と、日付のいろいろな書き方（「12月15日」「2025/12/15」「12/15」「2025-12-15」）。
+    private static func searchableMetadata(of item: HistoryItem) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let dates = ["yyyy/MM/dd", "yyyy/M/d", "M/d", "MM/dd", "yyyy-MM-dd", "yyyy年M月d日"].map { format -> String in
+            formatter.dateFormat = format
+            return formatter.string(from: item.date)
+        }
+        return ([item.displayName, item.url.lastPathComponent, item.dateText] + dates).joined(separator: "\n")
     }
 
     /// 文字起こし済みの動画（新しい順）。メニューバーの「文字起こし」に並べる。
@@ -755,5 +812,22 @@ final class HistoryStore: ObservableObject {
 
     func revealInFinder(_ item: HistoryItem) {
         NSWorkspace.shared.activateFileViewerSelecting([item.url])
+    }
+}
+
+/// 履歴の検索の語。空白（全角も）で区切り、すべての語に合うものを探す。
+struct HistorySearchQuery: Equatable {
+    let terms: [String]
+
+    init(_ text: String) {
+        terms = text
+            .components(separatedBy: CharacterSet.whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+    }
+
+    var isEmpty: Bool { terms.isEmpty }
+
+    static func contains(_ text: String, _ term: String) -> Bool {
+        text.range(of: term, options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]) != nil
     }
 }

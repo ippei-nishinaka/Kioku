@@ -39,6 +39,10 @@ struct HistoryView: View {
 
     @State private var filter: HistoryFilter = .all
 
+    /// 検索欄の文字。名前・日付・文字起こしの本文で絞り込む。
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
+
     init(store: HistoryStore) {
         self.store = store
         #if DEBUG
@@ -48,15 +52,23 @@ struct HistoryView: View {
            let initial = HistoryFilter(rawValue: CommandLine.arguments[index + 1]) {
             _filter = State(initialValue: initial)
         }
+        // --debug-history-search <語> で、検索した状態で開く（見た目の確認用）。
+        if let index = CommandLine.arguments.firstIndex(of: "--debug-history-search"),
+           CommandLine.arguments.indices.contains(index + 1) {
+            _searchText = State(initialValue: CommandLine.arguments[index + 1])
+        }
         #endif
     }
 
     private let columns = [GridItem(.adaptive(minimum: 190, maximum: 260), spacing: 14)]
 
+    private var query: HistorySearchQuery { HistorySearchQuery(searchText) }
+
     private var shownItems: [HistoryItem] {
         // サムネイルが描き直されたら一覧も描き直す。
         _ = store.thumbnailRevision
-        return store.items.filter(filter.includes)
+        let query = query
+        return store.items.filter { filter.includes($0) && store.matches($0, query: query) }
     }
 
     var body: some View {
@@ -70,7 +82,7 @@ struct HistoryView: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(shownItems) { item in
-                            HistoryCell(store: store, item: item)
+                            HistoryCell(store: store, item: item, snippet: store.transcriptSnippet(for: item, query: query))
                         }
                     }
                     .padding(14)
@@ -89,9 +101,13 @@ struct HistoryView: View {
                 Text(retentionDescription)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .help(retentionDescription)
             }
 
             Spacer()
+
+            searchField
 
             Picker("表示", selection: $filter) {
                 ForEach(HistoryFilter.allCases) { filter in
@@ -104,6 +120,7 @@ struct HistoryView: View {
             .help("画像だけ・動画だけに絞り込めます")
 
             Button { isConfirmingRemoveAll = true } label: {
+                // 検索中は、見えていないものまで消さないよう使えなくする。
                 // 絞り込みでボタンの文字が変わっても幅が変わらないよう、いちばん長い文言の幅を確保しておく。
                 // （幅が変わると、左隣の絞り込みのボタンまで動いてしまう）
                 ZStack {
@@ -113,7 +130,8 @@ struct HistoryView: View {
                     Text(removeTitle)
                 }
             }
-                .disabled(shownItems.isEmpty)
+                .disabled(shownItems.isEmpty || !query.isEmpty)
+                .help(query.isEmpty ? "" : "検索している間は使えません")
                 .confirmationDialog(
                     "\(removeTarget)をすべて削除しますか？",
                     isPresented: $isConfirmingRemoveAll,
@@ -130,8 +148,44 @@ struct HistoryView: View {
         .background(.bar)
     }
 
+    private var searchField: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("名前・日付・文字起こし", text: $searchText)
+                .textFieldStyle(.plain)
+                .focused($isSearchFocused)
+                .onExitCommand { searchText = "" }
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("検索をやめる")
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .frame(width: 180)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.1))
+        )
+        .help("名前・撮った日付（12/15 や 12月15日）・文字起こしの中身で探せます。空白で区切ると、すべてを含むものを探します")
+        .background(
+            // ⌘F で検索欄へ。
+            Button("") { isSearchFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+        )
+    }
+
     private func count(of filter: HistoryFilter) -> Int {
-        store.items.filter(filter.includes).count
+        let query = query
+        return store.items.filter { filter.includes($0) && store.matches($0, query: query) }.count
     }
 
     /// 削除ボタンは、絞り込んでいるときはその種類だけを対象にする。
@@ -176,12 +230,14 @@ struct HistoryView: View {
 
     private var emptyState: some View {
         VStack(spacing: 8) {
-            Image(systemName: "clock.arrow.circlepath")
+            Image(systemName: query.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass")
                 .font(.system(size: 34))
                 .foregroundStyle(.tertiary)
-            Text(emptyTitle)
+            Text(query.isEmpty ? emptyTitle : "「\(searchText.trimmingCharacters(in: .whitespaces))」に合うものはありません")
                 .foregroundStyle(.secondary)
-            Text("撮影した画像や収録した動画がここに残ります。")
+            Text(query.isEmpty
+                 ? "撮影した画像や収録した動画がここに残ります。"
+                 : "名前・撮った日付・文字起こしの中身で探しています。")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -194,6 +250,8 @@ private struct HistoryCell: View {
     @ObservedObject var store: HistoryStore
     @ObservedObject private var transcription = TranscriptionCoordinator.shared
     let item: HistoryItem
+    /// 文字起こしの中身で検索に合ったとき、その発言。
+    var snippet: String?
 
     @State private var isHovering = false
     @State private var isRenaming = false
@@ -227,6 +285,14 @@ private struct HistoryCell: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+            if let snippet {
+                Label(snippet, systemImage: "text.bubble")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .help(snippet)
+                    .onTapGesture { TranscriptWindowController.show(for: item.url) }
+            }
         }
         .onHover { isHovering = $0 }
         .contextMenu {
