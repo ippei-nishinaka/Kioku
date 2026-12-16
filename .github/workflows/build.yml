@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # macos-latest は中身が入れ替わるので、SpeechAnalyzer（macOS 26 の SDK）が入った版を明示する。
+    runs-on: macos-26
 
     steps:
       - uses: actions/checkout@v4
