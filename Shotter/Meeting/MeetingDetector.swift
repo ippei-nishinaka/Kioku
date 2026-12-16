@@ -29,6 +29,51 @@ struct DetectedMeeting: Equatable {
 
     /// 同じ会議に何度も聞かないための目印。
     var key: String { "\(windowID)|\(windowTitle)" }
+
+    /// ファイル名に使う会議名。ウィンドウ名から取り、会議名が入っていなければサービス名にする。
+    /// - Zoom・Teams: 会議のウィンドウ名が会議名（「週次定例」「週次定例 | Microsoft Teams」）
+    /// - Meet: ウィンドウ名は「Meet - abc-defg-hij」なので、会議コード
+    var meetingName: String {
+        Self.meetingName(fromWindowTitle: windowTitle, service: service) ?? service.title
+    }
+
+    static func meetingName(fromWindowTitle title: String, service: MeetingService) -> String? {
+        var name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // ブラウザがウィンドウ名の後ろに付けるもの（「 - Google Chrome」「 - 個人」など）や、
+        // Teams が付ける「 | Microsoft Teams」を外す。
+        for separator in [" | ", " - ", " – ", " — "] {
+            let parts = name.components(separatedBy: separator)
+            guard parts.count > 1 else { continue }
+            switch service {
+            case .meet:
+                // 「Meet - abc-defg-hij - Google Chrome」→ 会議コードのところ。
+                if let code = parts.first(where: { MeetingDetector.containsMeetCode($0) }) {
+                    name = code.trimmingCharacters(in: .whitespaces)
+                }
+            case .teams:
+                let kept = parts.filter { part in
+                    let trimmed = part.trimmingCharacters(in: .whitespaces)
+                    return !trimmed.hasPrefix("Microsoft Teams") && !MeetingDetector.teamsGenericTitles.contains(trimmed)
+                }
+                if !kept.isEmpty { name = kept.joined(separator: separator) }
+            case .zoom:
+                break
+            }
+        }
+
+        switch service {
+        case .zoom:
+            if MeetingDetector.zoomMeetingTitles.contains(where: { name.hasPrefix($0) }) { return nil }
+        case .teams:
+            if name.hasPrefix("Microsoft Teams") || MeetingDetector.teamsGenericTitles.contains(name) { return nil }
+        case .meet:
+            if name.hasPrefix("Meet") {
+                name = String(name.dropFirst("Meet".count)).trimmingCharacters(in: CharacterSet(charactersIn: " -–—:"))
+            }
+        }
+        return name.isEmpty ? nil : name
+    }
 }
 
 /// Zoom・Teams・Meet の会議が始まったことを見つけて「収録しますか？」を出し、
@@ -157,6 +202,7 @@ final class MeetingDetector {
         guard RecordingCoordinator.shared.isRecording, !suppressesEndPromptForCurrentRecording else { return }
 
         let stillInMeeting = Self.detectMeetings(requireMicrophone: false).contains { $0.windowID == meeting.windowID }
+            || (meeting.service != .meet && Self.windowExists(meeting.windowID, title: meeting.windowTitle))
         if stillInMeeting {
             consecutiveMisses = 0
             MeetingPromptPresenter.dismiss(kind: .end)
@@ -192,9 +238,13 @@ final class MeetingDetector {
         "com.microsoft.edgemac", "company.thebrowser.Browser", "com.brave.Browser",
         "org.mozilla.firefox", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
     ]
-    /// Meet の会議コード（abc-defg-hij）。
-    private static let meetCodePattern = try! NSRegularExpression(pattern: "\\b[a-z]{3}-[a-z]{4}-[a-z]{3}\\b")
-    private static let zoomMeetingTitles = ["Zoom Meeting", "Zoom ミーティング", "Zoom Webinar", "Zoom ウェビナー"]
+    nonisolated static let zoomMeetingTitles = ["Zoom Meeting", "Zoom ミーティング", "Zoom Webinar", "Zoom ウェビナー"]
+    private static let zoomNonMeetingTitles: Set<String> = ["設定", "Settings", "チャット", "Chat", "Team Chat", "Zoom Cloud Meetings"]
+    /// Teams の会議以外の画面の名前。会議名として使わない。
+    nonisolated static let teamsGenericTitles: Set<String> = [
+        "チャット", "Chat", "アクティビティ", "Activity", "カレンダー", "Calendar", "チーム", "Teams", "通話", "Calls",
+        "会議", "Meeting", "Call",
+    ]
     private static let teamsMeetingWords = ["会議", "通話", "Meeting", "Call", "meeting", "call"]
 
     private struct WindowEntry {
@@ -239,6 +289,16 @@ final class MeetingDetector {
             if bundleID == zoomBundleID {
                 if let window = windows.first(where: { window in zoomMeetingTitles.contains { window.title.hasPrefix($0) } }) {
                     meetings.append(DetectedMeeting(service: .zoom, windowID: window.windowID, windowTitle: window.title, appName: appName))
+                } else if requireMicrophone {
+                    // 新しい Zoom は、会議のウィンドウ名が会議名（「週次定例」など）になる。
+                    // 名前で見分けられないので、マイクが使われていて、ホームなど以外のウィンドウがあるときに会議とみなす。
+                    if micInUse == nil { micInUse = isMicrophoneInUse() }
+                    guard micInUse == true,
+                          let window = windows
+                            .filter({ !isZoomNonMeetingWindow($0) })
+                            .max(by: { $0.size.width * $0.size.height < $1.size.width * $1.size.height })
+                    else { continue }
+                    meetings.append(DetectedMeeting(service: .zoom, windowID: window.windowID, windowTitle: window.title, appName: appName))
                 }
             } else if teamsBundleIDs.contains(bundleID) {
                 if requireMicrophone {
@@ -258,9 +318,17 @@ final class MeetingDetector {
     }
 
     private static func isMeetWindow(_ window: WindowEntry) -> Bool {
-        guard window.title.contains("Meet") else { return false }
-        let range = NSRange(window.title.startIndex..., in: window.title)
-        return meetCodePattern.firstMatch(in: window.title, range: range) != nil
+        window.title.contains("Meet") && containsMeetCode(window.title)
+    }
+
+    nonisolated static func containsMeetCode(_ text: String) -> Bool {
+        text.range(of: #"\b[a-z]{3}-[a-z]{4}-[a-z]{3}\b"#, options: .regularExpression) != nil
+    }
+
+    /// Zoom の会議以外のウィンドウ（ホーム・設定・チャットなど）。
+    private static func isZoomNonMeetingWindow(_ window: WindowEntry) -> Bool {
+        let title = window.title.trimmingCharacters(in: .whitespaces)
+        return title.isEmpty || title == "Zoom" || title.hasPrefix("Zoom Workplace") || zoomNonMeetingTitles.contains(title)
     }
 
     /// Teams の会議ウィンドウ。会議らしい名前のものを優先し、なければ（新しい Teams は会議を別ウィンドウで開くので）
@@ -272,6 +340,15 @@ final class MeetingDetector {
         // 終わりの判定（マイクを条件にしない）では、名前で見分けられないものは会議中とみなさない。
         guard requireMicrophone, windows.count >= 2 else { return nil }
         return windows.max { $0.windowID < $1.windowID }
+    }
+
+    /// 会議名のウィンドウ（Zoom・Teams）は名前だけでは会議中と分からないので、
+    /// 会議を見つけたときと同じウィンドウが同じ名前のまま残っていれば、まだ会議中とみなす。
+    private static func windowExists(_ windowID: CGWindowID, title: String) -> Bool {
+        guard let entries = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let entry = entries.first
+        else { return false }
+        return (entry[kCGWindowName as String] as? String ?? "") == title
     }
 
     /// どこかのアプリがマイク（入力のある音声機器）を使っているか。

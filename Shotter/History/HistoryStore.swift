@@ -193,13 +193,15 @@ final class HistoryStore: ObservableObject {
 
     /// 書き終えた収録ファイルを履歴へ移す。
     /// 動画の履歴を「保存しない」にしている場合は ~/Movies/Shotter へ移す。
+    /// - Parameter title: 会議の収録なら会議名。`YYMMDDHHMMSS 会議名.mov` の名前にする。
     /// - Returns: 移した先。
     func storeRecording(
         _ result: RecordingWriterResult,
         hasSystemAudio: Bool,
         hasMicrophone: Bool,
         pointScale: CGFloat? = nil,
-        date: Date
+        date: Date,
+        title: String? = nil
     ) async throws -> URL {
         let info = RecordingInfo(
             duration: result.duration,
@@ -209,19 +211,25 @@ final class HistoryStore: ObservableObject {
             hasMicrophone: hasMicrophone,
             pointScale: pointScale.map(Double.init)
         )
-        return try await storeRecordingFile(at: result.url, info: info, poster: result.poster, date: date)
+        return try await storeRecordingFile(at: result.url, info: info, poster: result.poster, date: date, title: title)
     }
 
-    private func storeRecordingFile(at source: URL, info: RecordingInfo?, poster: CGImage?, date: Date) async throws -> URL {
-        let name = fileName(for: date, extension: "mov")
+    private func storeRecordingFile(
+        at source: URL,
+        info: RecordingInfo?,
+        poster: CGImage?,
+        date: Date,
+        title: String? = nil
+    ) async throws -> URL {
+        let folder = Preferences.videoHistoryRetention.keepsHistory ? videoDirectory : moviesDirectory
+        let destination = title.flatMap { meetingRecordingURL(in: folder, date: date, title: $0) }
+            ?? folder.appendingPathComponent(fileName(for: date, extension: "mov"))
 
         guard Preferences.videoHistoryRetention.keepsHistory else {
-            let destination = moviesDirectory.appendingPathComponent(name)
             try await Self.moveInBackground(source, to: destination)
             return destination
         }
 
-        let destination = videoDirectory.appendingPathComponent(name)
         try await Self.moveInBackground(source, to: destination)
 
         if let info, let data = try? JSONEncoder().encode(info) {
@@ -552,6 +560,29 @@ final class HistoryStore: ObservableObject {
     /// 履歴にある動画なら、その収録情報。
     func recordingInfo(for videoURL: URL) -> RecordingInfo? {
         loadRecordingInfo(for: videoURL)
+    }
+
+    /// 会議の収録の置き場所。`251215103000 週次定例.mov` のように、始めた日時（年は下 2 桁）と会議名にする。
+    /// 同じ名前のものがあれば `251215103000 週次定例 (2).mov` のように番号を付ける。
+    /// 会議名がファイル名に使えない文字だけのときは nil（いつもの名前にする）。
+    private func meetingRecordingURL(in folder: URL, date: Date, title: String) -> URL? {
+        // 長すぎる名前はファイルシステムが受け付けないので、ほどほどで切る。
+        let name = String(Self.sanitizedName(title, extension: "mov").prefix(80))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyMMddHHmmss"
+        let base = "\(formatter.string(from: date)) \(name)"
+
+        var candidate = folder.appendingPathComponent(base).appendingPathExtension("mov")
+        var number = 2
+        while fileManager.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(base) (\(number))").appendingPathExtension("mov")
+            number += 1
+        }
+        return candidate
     }
 
     /// 同じ秒に複数撮ってもぶつからないよう、ミリ秒まで入れる。
