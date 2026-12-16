@@ -12,8 +12,11 @@ permissions:
 
 jobs:
   build:
-    # macos-latest は中身が入れ替わるので、SpeechAnalyzer（macOS 26 の SDK）が入った版を明示する。
-    runs-on: macos-26
+    # Intel（x64）の macOS 26 で動かす。arm64 のランナー（macos-latest / macos-26）は混み合っていて、
+    # 割り当てられないまま 15 分で打ち切られることが続いたため。x64 は別の枠から割り当てられる。
+    # OS と標準の Xcode（26.x）は arm64 と同じなので、SpeechAnalyzer（macOS 26 の SDK）の部分もビルドされる。
+    # build.sh は動かしているマシンの CPU 向けにビルドし、dist は両方（universal）を作る。
+    runs-on: macos-26-intel
 
     steps:
       - uses: actions/checkout@v4
