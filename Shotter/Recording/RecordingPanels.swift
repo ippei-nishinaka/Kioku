@@ -107,15 +107,18 @@ struct MicrophonePickerItems: View {
 // MARK: - 収録前のバー
 
 /// 収録前のバーの状態。変更はその場で設定に保存し、次回も同じ状態で出す。
+///
+/// 会議の収録では、文字起こしで自分と相手を分けられるよう、音・マイク・文字起こしを入れた状態で出す。
+/// その 3 つは会議用の初期値なので、変えても普段の収録の設定には保存しない。
 @MainActor
 final class RecordingSetupModel: ObservableObject {
 
-    @Published var sound = RecordingSoundChoice.current {
-        didSet { RecordingSoundChoice.current = sound }
+    @Published var sound: RecordingSoundChoice {
+        didSet { if meetingServiceTitle == nil { RecordingSoundChoice.current = sound } }
     }
 
-    @Published var microphone = MicrophoneChoice.current {
-        didSet { MicrophoneChoice.current = microphone }
+    @Published var microphone: String {
+        didSet { if meetingServiceTitle == nil { MicrophoneChoice.current = microphone } }
     }
 
     @Published var showsCursor = Preferences.showsCursorInRecording {
@@ -128,8 +131,9 @@ final class RecordingSetupModel: ObservableObject {
 
     /// 収録を終えたら文字起こしするか。設定の「収録後に文字起こし」と同じ値で、
     /// オンにすると「音声の入った収録すべて」、オフにすると「会議の収録だけ」になる。
-    @Published var transcribes = Preferences.autoTranscription == .always {
+    @Published var transcribes: Bool {
         didSet {
+            guard meetingServiceTitle == nil else { return }
             if transcribes {
                 Preferences.autoTranscription = .always
             } else if Preferences.autoTranscription == .always {
@@ -155,6 +159,8 @@ final class RecordingSetupModel: ObservableObject {
     @Published var stopTime = RecordingSchedule.nextRoundTime().addingTimeInterval(60 * 60)
 
     let appName: String
+    /// 会議の収録なら、そのサービス名（「Zoom」など）。見出しを変え、音などの初期値を会議向けにする。
+    let meetingServiceTitle: String?
     /// ウィンドウの大きさを変えると更新する。
     @Published var pixelSizeDescription: String
     /// 収録するウィンドウの大きさ（ポイント）。目安容量の見積もりに使う。ウィンドウの大きさを変えると更新する。
@@ -163,11 +169,39 @@ final class RecordingSetupModel: ObservableObject {
     var screenScale: CGFloat
     let microphones = MicrophoneCapture.availableDevices()
 
-    init(appName: String, pixelSizeDescription: String, windowPointSize: CGSize, screenScale: CGFloat) {
+    init(
+        appName: String,
+        meetingServiceTitle: String? = nil,
+        pixelSizeDescription: String,
+        windowPointSize: CGSize,
+        screenScale: CGFloat
+    ) {
         self.appName = appName
+        self.meetingServiceTitle = meetingServiceTitle
         self.pixelSizeDescription = pixelSizeDescription
         self.windowPointSize = windowPointSize
         self.screenScale = screenScale
+
+        let sound = RecordingSoundChoice.current
+        let microphone = MicrophoneChoice.current
+        if meetingServiceTitle != nil {
+            // 音の範囲（そのアプリだけ／Mac 全体）とマイクの機器は、普段の設定を引き継ぐ。
+            self.sound = sound == .none ? .application : sound
+            if microphone != MicrophoneChoice.off {
+                self.microphone = microphone
+            } else if let saved = Preferences.microphoneDeviceID,
+                      MicrophoneCapture.availableDevices().contains(where: { $0.id == saved }) {
+                // 普段はマイクを切っていても、前に選んだ機器が今つながっていればそれを使う。
+                self.microphone = saved
+            } else {
+                self.microphone = MicrophoneChoice.systemDefault
+            }
+            self.transcribes = Preferences.autoTranscription != .never
+        } else {
+            self.sound = sound
+            self.microphone = microphone
+            self.transcribes = Preferences.autoTranscription == .always
+        }
         #if DEBUG
         // --debug-schedule-ui で、開始・終了の時刻を指定した状態で開く（見た目の確認用）。
         if CommandLine.arguments.contains("--debug-schedule-ui") {
@@ -175,6 +209,24 @@ final class RecordingSetupModel: ObservableObject {
             stopsAtTime = true
         }
         #endif
+    }
+
+    /// このバーで選んだ内容での収録の設定。
+    var options: RecordingOptions {
+        RecordingOptions(
+            quality: quality,
+            recordsSystemAudio: sound != .none,
+            systemAudioScope: sound == .entireMac ? .entireMac : .application,
+            recordsMicrophone: microphone != MicrophoneChoice.off,
+            microphoneDeviceID: microphone == MicrophoneChoice.off || microphone == MicrophoneChoice.systemDefault
+                ? nil : microphone,
+            showsCursor: showsCursor
+        )
+    }
+
+    /// 見出し。
+    var headline: String {
+        meetingServiceTitle.map { "\($0) の会議を収録します" } ?? "\(appName) のウィンドウを収録します"
     }
 
     /// 入力した時刻を、実際の日時にしたもの。過ぎた時刻は翌日、終了は開始より後のいちばん近い時刻。
@@ -273,7 +325,7 @@ struct RecordingSetupView: View {
                     .font(.system(size: 18))
                     .foregroundStyle(.red)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(model.appName) のウィンドウを収録します")
+                    Text(model.headline)
                         .font(.system(size: 16, weight: .bold))
                     Text("赤い枠の中が収録されます（\(model.pixelSizeDescription)）。大きさを変えると枠も追従します。")
                         .font(.system(size: 11).monospacedDigit())
@@ -386,12 +438,21 @@ enum RecordingSetupPanel {
         var schedule: RecordingSchedule
         /// 収録を終えたら文字起こしするか。
         var transcribes: Bool
+        /// 音・マイク・画質など、バーで選んだ収録の設定。
+        var options: RecordingOptions
     }
 
+    /// - Parameter meetingServiceTitle: 会議の収録なら、そのサービス名。会議向けの見出しと初期値で出す。
     /// - Returns: 「収録開始」「予約する」ならその内容、キャンセルなら nil。
-    static func run(windowID: CGWindowID, initialFrame: CGRect, appName: String) async -> Result? {
+    static func run(
+        windowID: CGWindowID,
+        initialFrame: CGRect,
+        appName: String,
+        meetingServiceTitle: String? = nil
+    ) async -> Result? {
         let model = RecordingSetupModel(
             appName: appName,
+            meetingServiceTitle: meetingServiceTitle,
             pixelSizeDescription: sizeText(for: initialFrame),
             windowPointSize: initialFrame.size,
             screenScale: screen(containing: initialFrame)?.backingScaleFactor ?? 2
@@ -467,7 +528,12 @@ enum RecordingSetupPanel {
         border.orderOut()
         dimmers.forEach { $0.orderOut() }
         return started
-            ? Result(frame: targetFrame, schedule: model.resolvedSchedule(), transcribes: model.transcribes && model.hasAudio)
+            ? Result(
+                frame: targetFrame,
+                schedule: model.resolvedSchedule(),
+                transcribes: model.transcribes && model.hasAudio,
+                options: model.options
+            )
             : nil
     }
 
