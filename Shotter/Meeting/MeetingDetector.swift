@@ -317,6 +317,35 @@ final class MeetingDetector {
         return meetings.sorted { $0.service.rawValue > $1.service.rawValue }
     }
 
+    /// 指定したウィンドウが会議のものなら、ファイル名に使う会議名。会議のものでなければ nil。
+    /// マイクの使用は条件にしない（予約した収録では、ウィンドウを選んだ時点ではまだ会議が始まっていないため、
+    /// 収録を始めるときや保存するときにも、ウィンドウ名から取り直せるようにする）。
+    static func meetingName(forWindow windowID: CGWindowID) -> String? {
+        if let detected = detectMeetings().first(where: { $0.windowID == windowID }) {
+            return detected.meetingName
+        }
+        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first,
+              let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+              let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        else { return nil }
+        let title = info[kCGWindowName as String] as? String ?? ""
+        let window = WindowEntry(windowID: windowID, title: title, pid: pid, size: .zero)
+
+        let service: MeetingService
+        if bundleID == zoomBundleID {
+            guard !isZoomNonMeetingWindow(window) else { return nil }
+            service = .zoom
+        } else if teamsBundleIDs.contains(bundleID) {
+            service = .teams
+        } else if browserBundleIDs.contains(bundleID) || bundleID.hasPrefix("com.google.Chrome.app.") {
+            guard isMeetWindow(window) else { return nil }
+            service = .meet
+        } else {
+            return nil
+        }
+        return DetectedMeeting.meetingName(fromWindowTitle: title, service: service)
+    }
+
     private static func isMeetWindow(_ window: WindowEntry) -> Bool {
         window.title.contains("Meet") && containsMeetCode(window.title)
     }
