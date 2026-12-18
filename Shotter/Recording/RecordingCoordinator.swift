@@ -45,6 +45,8 @@ final class RecordingCoordinator: ObservableObject {
 
     /// 会議の収録なら会議名。保存するファイルの名前に使う（`YYMMDDHHMMSS 会議名.mov`）。
     private var recordingTitle: String?
+    /// 収録しているウィンドウ。会議名が分からないまま始まったとき、保存の前にもう一度ウィンドウ名から取り直すのに使う。
+    private var recordingWindowID: CGWindowID?
 
     /// 収録を終えたら文字起こしするか。収録前のバーで決める。
     private var transcribesAfterRecording = false
@@ -208,6 +210,10 @@ final class RecordingCoordinator: ObservableObject {
     }
 
     private func save(_ recorder: ScreenRecorder) async throws -> (URL, RecordingWriterResult) {
+        // 会議が始まる前に予約したときなど、始めた時点で会議名が分からなかったら、止める前にもう一度見る。
+        if recordingTitle == nil, let windowID = recordingWindowID {
+            recordingTitle = MeetingDetector.meetingName(forWindow: windowID)
+        }
         let result = try await recorder.stop()
         let url = try await HistoryStore.shared.storeRecording(
             result,
@@ -256,6 +262,7 @@ final class RecordingCoordinator: ObservableObject {
             self.scheduledStop = nil
             self.meetingContext = nil
             self.recordingTitle = nil
+            self.recordingWindowID = nil
             self.transcribesAfterRecording = false
             self.state = .idle
             self.elapsed = 0
@@ -305,7 +312,7 @@ final class RecordingCoordinator: ObservableObject {
         state = .preparing
         let appName = window.owningApplication?.applicationName ?? "ウィンドウ"
         // 手で選んだウィンドウが会議のものなら、会議から始めたときと同じく会議名のファイル名にする。
-        recordingTitle = MeetingDetector.detectMeetings().first { $0.windowID == windowID }?.meetingName
+        recordingTitle = MeetingDetector.meetingName(forWindow: windowID)
         guard let setup = await RecordingSetupPanel.run(
             windowID: windowID,
             initialFrame: selection.rect,
@@ -395,6 +402,13 @@ final class RecordingCoordinator: ObservableObject {
             throw ScreenCaptureError.captureFailed("選んだウィンドウが閉じられました")
         }
         let frame = WindowLister.frame(of: windowID) ?? .zero
+
+        // 予約した収録では、ウィンドウを選んだときはまだ会議が始まっておらず、会議名が取れていないことがある。
+        // 実際に始めるこの時点で取り直す。
+        if recordingTitle == nil {
+            recordingTitle = MeetingDetector.meetingName(forWindow: windowID)
+        }
+        recordingWindowID = windowID
 
         let scale = NSScreen.screens.first { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }?
             .backingScaleFactor ?? 2
@@ -489,6 +503,7 @@ final class RecordingCoordinator: ObservableObject {
         recorder = nil
         meetingContext = nil
         recordingTitle = nil
+        recordingWindowID = nil
         transcribesAfterRecording = false
         resetSchedule()
         state = .idle
