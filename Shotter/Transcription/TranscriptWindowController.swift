@@ -172,7 +172,17 @@ struct TranscriptView: View {
     @State private var draftName = ""
     @State private var registersVoiceprint = true
     @State private var confirmsRedo = false
+    @State private var isSummaryExpanded = true
     @FocusState private var isSearchFocused: Bool
+
+    init(model: TranscriptViewModel) {
+        self.model = model
+        #if DEBUG
+        if CommandLine.arguments.contains("--debug-transcript-summary-collapsed") {
+            _isSummaryExpanded = State(initialValue: false)
+        }
+        #endif
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -185,6 +195,10 @@ struct TranscriptView: View {
 
     private var job: TranscriptionCoordinator.Job? {
         coordinator.job(for: model.videoURL)
+    }
+
+    private var isSummarizing: Bool {
+        coordinator.isSummarizing(model.videoURL)
     }
 
     @ViewBuilder
@@ -428,7 +442,7 @@ struct TranscriptView: View {
                 Spacer()
                 Image(systemName: "text.bubble").font(.system(size: 32)).foregroundStyle(.secondary)
                 Text("この動画はまだ文字起こししていません").font(.system(size: 13, weight: .medium))
-                Text("\(SpeechEngine.name) で書き起こし、相手の声は \(SpeakerDiarizer.engineName) で話者ごとに分けます。\nどちらも Mac の中だけで処理し、音声を外へ送りません。")
+                Text(emptyTranscriptDescription)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -439,6 +453,13 @@ struct TranscriptView: View {
             .frame(maxWidth: .infinity)
             .padding()
         }
+    }
+
+    private var emptyTranscriptDescription: String {
+        if Preferences.summarizesTranscript, TranscriptSummarizer.isAvailable {
+            return "\(SpeechEngine.name) で書き起こし、相手の声は \(SpeakerDiarizer.engineName) で話者ごとに分け、重要事項と TODO もまとめます。\nすべて Mac の中だけで処理し、外へ送りません。"
+        }
+        return "\(SpeechEngine.name) で書き起こし、相手の声は \(SpeakerDiarizer.engineName) で話者ごとに分けます。\nどちらも Mac の中だけで処理し、音声を外へ送りません。"
     }
 
     private func emptyMessage(_ title: String, detail: String) -> some View {
@@ -452,9 +473,167 @@ struct TranscriptView: View {
         .padding()
     }
 
+    @ViewBuilder
+    private func summarySection(_ transcript: Transcript) -> some View {
+        if isSummarizing {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("重要事項と TODO のサマリーを作っています…")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Button("中止") { TranscriptionCoordinator.shared.cancelSummary(model.videoURL) }
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.09))
+            )
+        } else if let summary = transcript.summary {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Button {
+                        isSummaryExpanded.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isSummaryExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 12)
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.purple)
+                            Text("サマリー")
+                                .font(.system(size: 12, weight: .semibold))
+                            if !isSummaryExpanded {
+                                Text("重要事項 \(summary.keyPoints.count) 件・TODO \(summary.todos.count) 件")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if TranscriptSummarizer.isAvailable {
+                        Button {
+                            TranscriptionCoordinator.shared.summarize(model.videoURL)
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                        .help("サマリーを作り直す（話者の名前を変えたあとなどに使えます）")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+
+                if isSummaryExpanded {
+                    Divider().opacity(0.6)
+                    VStack(alignment: .leading, spacing: 10) {
+                        summaryGroup(
+                            title: "重要事項",
+                            symbolName: "star.fill",
+                            tint: .orange,
+                            marker: "•",
+                            items: summary.keyPoints
+                        )
+                        summaryGroup(
+                            title: "TODO",
+                            symbolName: "checklist",
+                            tint: .blue,
+                            marker: "□",
+                            items: summary.todos
+                        )
+                    }
+                    .padding(12)
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.09))
+            )
+        } else if TranscriptSummarizer.isAvailable {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.purple)
+                Text("重要事項と TODO のサマリーを作成できます")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("サマリーを作成") {
+                    TranscriptionCoordinator.shared.summarize(model.videoURL)
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.09))
+            )
+        }
+    }
+
+    private func summaryGroup(
+        title: String,
+        symbolName: String,
+        tint: Color,
+        marker: String,
+        items: [String]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            if items.isEmpty {
+                Text("なし")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+            } else {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(marker)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        Text(item)
+                            .font(.system(size: 12.5))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 2)
+                }
+            }
+        }
+    }
+
     private func turnList(_ transcript: Transcript) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                summarySection(transcript)
+
                 ForEach(model.visibleTurns) { turn in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Button(Transcript.clock(turn.start)) {

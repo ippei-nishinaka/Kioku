@@ -39,6 +39,7 @@ enum Preferences {
         static let mutedMeetingServices = "mutedMeetingServices"
         static let autoTranscription = "autoTranscription"
         static let transcriptionLocale = "transcriptionLocale"
+        static let summarizesTranscript = "summarizesTranscript"
         static let separatesSpeakers = "separatesSpeakers"
         static let ownSpeakerName = "ownSpeakerName"
     }
@@ -314,6 +315,12 @@ enum Preferences {
             return TranscriptionLanguage(rawValue: raw) ?? .default
         }
         set { defaults.set(newValue.rawValue, forKey: Key.transcriptionLocale) }
+    }
+
+    /// 文字起こしのあとに重要事項と TODO のサマリーを作るか（既定は ON）。
+    static var summarizesTranscript: Bool {
+        get { defaults.object(forKey: Key.summarizesTranscript) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.summarizesTranscript) }
     }
 
     /// 相手側の音声を話者ごとに分けるか（既定は ON）。

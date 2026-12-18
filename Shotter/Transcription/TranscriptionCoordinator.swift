@@ -1,12 +1,13 @@
 import AppKit
 
-/// 動画の文字起こしと話者分離を、1 本ずつ順番に裏で行う。
+/// 動画の文字起こしと話者分離、サマリーの作成を、1 本ずつ順番に裏で行う。
 ///
 /// 1. 音声トラックを 16kHz モノラルの WAV に書き出す（Mac の音とマイクは別のトラック）
 /// 2. それぞれを文字起こしする（SpeechEngine）
 /// 3. Mac の音（会議の相手）を話者分離し（SpeakerDiarizer）、登録済みの声紋と照らして名前をつける
 /// 4. マイクの発言は「自分」にする。スピーカーの音をマイクが拾った分（同じ時刻・ほぼ同じ文）は捨てる
-/// 5. 動画の横に `.transcript.json` として保存する
+/// 5. 重要事項と TODO のサマリーを作る（TranscriptSummarizer / Apple Intelligence）
+/// 6. 動画の横に `.transcript.json` として保存する
 @MainActor
 final class TranscriptionCoordinator: ObservableObject {
 
@@ -21,13 +22,59 @@ final class TranscriptionCoordinator: ObservableObject {
     /// 処理中・順番待ちの動画。
     @Published private(set) var jobs: [URL: Job] = [:]
 
+    /// サマリーだけを作成・再作成している動画。
+    @Published private(set) var summarizing: Set<URL> = []
+
     private var queue: [(url: URL, automatic: Bool)] = []
     private var current: (url: URL, task: Task<Void, Never>)?
+    private var summaryTasks: [URL: Task<Void, Never>] = [:]
 
     private init() {}
 
     func job(for url: URL) -> Job? {
         jobs[url.standardizedFileURL]
+    }
+
+    func isSummarizing(_ url: URL) -> Bool {
+        summarizing.contains(url.standardizedFileURL)
+    }
+
+    /// 既存の文字起こしからサマリーだけを作る（または作り直す）。
+    func summarize(_ url: URL) {
+        let key = url.standardizedFileURL
+        guard jobs[key] == nil, summaryTasks[key] == nil,
+              let snapshot = HistoryStore.shared.loadTranscript(for: key),
+              !snapshot.segments.isEmpty
+        else { return }
+
+        summarizing.insert(key)
+        summaryTasks[key] = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.summaryTasks[key] = nil
+                self.summarizing.remove(key)
+                TranscriptWindowController.reload(for: key)
+            }
+            do {
+                let summary = try await TranscriptSummarizer.summarize(snapshot)
+                // 作っている間に話者の名前などが変わっていても消さないよう、最新の文字起こしに載せて保存する。
+                if var latest = HistoryStore.shared.loadTranscript(for: key) {
+                    latest.summary = summary
+                    HistoryStore.shared.saveTranscript(latest, for: key)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                AlertPresenter.showError(error, title: "サマリーを作成できませんでした")
+            }
+        }
+    }
+
+    func cancelSummary(_ url: URL) {
+        let key = url.standardizedFileURL
+        summaryTasks[key]?.cancel()
+        summaryTasks[key] = nil
+        summarizing.remove(key)
     }
 
     /// 収録を終えたあとに呼ぶ（文字起こしすると決めた収録だけ）。音声のない収録は飛ばす。
@@ -55,6 +102,7 @@ final class TranscriptionCoordinator: ObservableObject {
     private func enqueue(_ url: URL, automatic: Bool) {
         let key = url.standardizedFileURL
         guard jobs[key] == nil else { return }
+        cancelSummary(key)
         jobs[key] = Job(phase: "順番待ち", progress: nil)
         queue.append((key, automatic))
         runNextIfIdle()
@@ -126,14 +174,14 @@ final class TranscriptionCoordinator: ObservableObject {
             let label = track.role == .microphone ? "自分の声" : (track.role == .system ? "相手の声" : "音声")
             let base = Double(index) / Double(audible.count)
             let span = 1 / Double(audible.count)
-            update(url, phase: "\(label)を文字起こししています", progress: base * 0.8)
+            update(url, phase: "\(label)を文字起こししています", progress: base * 0.75)
             phrasesByRole[track.role] = try await SpeechEngine.transcribe(
                 track.url,
                 duration: track.duration,
                 language: language
             ) { [weak self] fraction in
                 Task { @MainActor in
-                    self?.update(url, phase: "\(label)を文字起こししています", progress: (base + fraction * span) * 0.8)
+                    self?.update(url, phase: "\(label)を文字起こししています", progress: (base + fraction * span) * 0.75)
                 }
             }
         }
@@ -146,11 +194,11 @@ final class TranscriptionCoordinator: ObservableObject {
             if let reason = SpeakerDiarizer.unavailableReason {
                 notes.append(reason)
             } else {
-                update(url, phase: "話者を聞き分けています", progress: 0.8)
+                update(url, phase: "話者を聞き分けています", progress: 0.75)
                 do {
                     diarization = try await SpeakerDiarizer.diarize(remoteTrack.url) { [weak self] fraction in
                         Task { @MainActor in
-                            self?.update(url, phase: "話者を聞き分けています", progress: 0.8 + fraction * 0.2)
+                            self?.update(url, phase: "話者を聞き分けています", progress: 0.75 + fraction * 0.15)
                         }
                     }
                 } catch is CancellationError {
@@ -162,7 +210,7 @@ final class TranscriptionCoordinator: ObservableObject {
         }
 
         let engine = SpeechEngine.name + (diarization != nil ? " + \(SpeakerDiarizer.engineName)" : "")
-        return Self.assemble(
+        var transcript = Self.assemble(
             microphone: phrasesByRole[.microphone] ?? [],
             remote: phrasesByRole[.system] ?? phrasesByRole[.mixed] ?? [],
             remoteIsMixed: remoteTrack?.role == .mixed,
@@ -172,6 +220,24 @@ final class TranscriptionCoordinator: ObservableObject {
             engine: engine,
             notes: notes
         )
+
+        if Preferences.summarizesTranscript, !transcript.segments.isEmpty, TranscriptSummarizer.isAvailable {
+            try Task.checkCancellation()
+            update(url, phase: "サマリーを作っています", progress: 0.90)
+            do {
+                transcript.summary = try await TranscriptSummarizer.summarize(transcript) { [weak self] fraction in
+                    Task { @MainActor in
+                        self?.update(url, phase: "サマリーを作っています", progress: 0.90 + fraction * 0.10)
+                    }
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                transcript.notes.append(error.localizedDescription)
+            }
+        }
+
+        return transcript
     }
 
     // MARK: - 組み立て
