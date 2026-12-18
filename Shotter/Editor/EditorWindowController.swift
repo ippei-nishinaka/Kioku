@@ -216,9 +216,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             return
         }
 
+        let historyURL = store.historyURL
         ImageSavePanel.present(image: flattened, in: window) { [weak self] result in
             switch result {
             case .success(let url):
+                if let historyURL { HistoryStore.shared.recordExport(url, from: historyURL) }
                 HUDPresenter.show("保存しました: \(url.lastPathComponent)", symbolName: "checkmark.circle.fill")
                 self?.closeIfConfigured()
             case .failure(let error):

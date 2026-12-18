@@ -331,10 +331,12 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     private func saveFrame() {
+        let videoURL = store.videoURL
         withStillFrame { [weak self] _, flattened in
             ImageSavePanel.present(image: flattened, in: self?.window) { result in
                 switch result {
                 case .success(let url):
+                    HistoryStore.shared.recordExport(url, from: videoURL)
                     HUDPresenter.show("保存しました: \(url.lastPathComponent)", symbolName: "checkmark.circle.fill")
                 case .failure(let error):
                     AlertPresenter.showError(error)
@@ -396,6 +398,7 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate, N
             Task { @MainActor in
                 do {
                     try await self.store.exportVideo(format: format, gifOptions: gifModel.options, to: url)
+                    HistoryStore.shared.recordExport(url, from: self.store.videoURL)
                     HUDPresenter.show("書き出しました: \(url.lastPathComponent)", symbolName: "checkmark.circle.fill")
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 } catch VideoExportError.cancelled {
