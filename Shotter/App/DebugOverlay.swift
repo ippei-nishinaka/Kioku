@@ -66,7 +66,7 @@ extension DebugSupport {
 
             // 3 ツールのキー割り当て（1/2/3 と D/O/L）を確かめる。
             check(OverlayTool.matching(character: "1") == .freehand && OverlayTool.matching(character: "d") == .freehand, "1 / D でフリーハンドを選べる")
-            check(OverlayTool.matching(character: "2") == .rectangle && OverlayTool.matching(character: "o") == .rectangle, "2 / O で四角を選べる")
+            check(OverlayTool.matching(character: "2") == .rectangle && OverlayTool.matching(character: "r") == .rectangle, "2 / R で四角を選べる")
             check(OverlayTool.matching(character: "3") == .line && OverlayTool.matching(character: "l") == .line, "3 / L で直線を選べる")
 
             coordinator.selectTool(.rectangle, showsHUD: false)

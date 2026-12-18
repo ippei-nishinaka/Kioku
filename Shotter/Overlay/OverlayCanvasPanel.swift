@@ -34,11 +34,11 @@ enum OverlayTool: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 静止画エディタと共通の頭文字キー（Draw / Outline / Line）。
+    /// 静止画エディタと共通の頭文字キー（Draw / Rectangle / Line）。
     var letterKey: Character {
         switch self {
         case .freehand:  return "d"
-        case .rectangle: return "o"
+        case .rectangle: return "r"
         case .line:      return "l"
         }
     }

@@ -136,7 +136,6 @@ struct EditorToolbarView: View {
         .buttonStyle(.plain)
         .instantTooltip(
             title: "影（Shadow）",
-            shortcut: "S",
             detail: "画像の周りに余白と影を付けます。ウィンドウを撮ったときに見栄えがします。",
             forceVisible: isTooltipForced("影（Shadow）")
         )
@@ -161,7 +160,6 @@ struct EditorToolbarView: View {
         .buttonStyle(.plain)
         .instantTooltip(
             title: "角を丸める（Round）",
-            shortcut: "R",
             detail: "画像の四隅を丸くします。ウィンドウを撮ったときは元から丸いので、範囲キャプチャ向けです。",
             forceVisible: isTooltipForced("角を丸める（Round）")
         )

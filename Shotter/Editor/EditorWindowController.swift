@@ -127,19 +127,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         // テキスト入力中は一切横取りしない。
         if window?.firstResponder is NSTextView { return false }
 
-        return EditorKeyCommands.handle(event, store: store, canvas: canvas) { [store] character in
-            // S と R は描画ツールではなく、見た目のオプション。
-            switch character {
-            case "s":
-                store.hasShadow.toggle()
-                return true
-            case "r":
-                store.hasRoundedCorners.toggle()
-                return true
-            default:
-                return false
-            }
-        }
+        return EditorKeyCommands.handle(event, store: store, canvas: canvas)
     }
 
     private var canvas: AnnotationCanvasView? {
