@@ -184,6 +184,7 @@ final class TranscriptViewModel: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try transcript.exported(as: format, title: title).write(to: url, atomically: true, encoding: .utf8)
+            if !isLive { HistoryStore.shared.recordExport(url, from: videoURL) }
             Preferences.lastSaveDirectory = url.deletingLastPathComponent()
             HUDPresenter.show("書き出しました", symbolName: "checkmark.circle.fill")
         } catch {

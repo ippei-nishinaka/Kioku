@@ -406,9 +406,9 @@ final class HistoryStore: ObservableObject {
         return destination
     }
 
-    /// 画像・動画と対になって置かれるファイル（注釈・収録情報・ポスター・文字起こし）。移動・名前の変更・削除でいっしょに扱う。
+    /// 画像・動画と対になって置かれるファイル（注釈・収録情報・ポスター・文字起こし・書き出し先の記録）。移動・名前の変更・削除でいっしょに扱う。
     private func sidecarURLs(for item: HistoryItem) -> [URL] {
-        var urls = [annotationsURL(for: item.url)]
+        var urls = [annotationsURL(for: item.url), exportsURL(for: item.url)]
         if item.kind == .video {
             urls.append(recordingInfoURL(for: item.url))
             urls.append(posterURL(for: item.url))
@@ -522,6 +522,96 @@ final class HistoryStore: ObservableObject {
     func loadVideoDocument(for videoURL: URL) -> VideoDocument? {
         guard let data = try? Data(contentsOf: annotationsURL(for: videoURL)) else { return nil }
         return try? JSONDecoder().decode(VideoDocument.self, from: data)
+    }
+
+    // MARK: - 書き出したファイル
+
+    /// 履歴のファイルから書き出したもの 1 件。書き出したあとに中身が変わっていないかを、更新日時で見分ける。
+    private struct ExportRecord: Codable {
+        var path: String
+        var modified: Date?
+    }
+
+    /// 直前の削除でゴミ箱へ移した書き出しファイル（ゴミ箱の中の場所）。検証の後片付けに使う。
+    private(set) var lastTrashedExports: [URL] = []
+
+    /// 書き出したファイルの一覧のサイドカー。`Shotter-....png` に対して `Shotter-....exports.json`。
+    private func exportsURL(for url: URL) -> URL {
+        url.deletingPathExtension().appendingPathExtension("exports.json")
+    }
+
+    private func loadExportRecords(for url: URL) -> [ExportRecord] {
+        guard let data = try? Data(contentsOf: exportsURL(for: url)) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([ExportRecord].self, from: data)) ?? []
+    }
+
+    /// 履歴のファイルから書き出したことを覚えておく。履歴から削除するときに、いっしょにゴミ箱へ移す。
+    /// 履歴の外のファイル（履歴を保存しない設定で開いた動画など）から書き出したときは何もしない。
+    func recordExport(_ exportURL: URL, from sourceURL: URL) {
+        let source = sourceURL.standardizedFileURL
+        let export = exportURL.standardizedFileURL
+        // 書き出し先が履歴の保存先なら、それ自体が別の履歴として一覧に出るので結び付けない。
+        guard source != export,
+              fileManager.fileExists(atPath: source.path),
+              isInHistory(source),
+              !isInHistory(export)
+        else { return }
+
+        let modified = (try? export.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        var records = loadExportRecords(for: source).filter { $0.path != export.path }
+        records.append(ExportRecord(path: export.path, modified: modified))
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(records) {
+            try? data.write(to: exportsURL(for: source), options: .atomic)
+        }
+    }
+
+    /// 履歴の保存先に直接置かれた画像・動画か。
+    private func isInHistory(_ url: URL) -> Bool {
+        let parent = url.deletingLastPathComponent().standardizedFileURL.path
+        switch url.pathExtension.lowercased() {
+        case "png":                                              return parent == imageDirectory.standardizedFileURL.path
+        case let ext where Self.videoExtensions.contains(ext):  return parent == videoDirectory.standardizedFileURL.path
+        default:                                                 return false
+        }
+    }
+
+    /// 書き出したファイルをゴミ箱へ移す。書き出したあとに上書きされたり手を加えられたりしたもの
+    /// （更新日時が変わったもの）は、別のファイルになっているかもしれないので残す。
+    /// - Returns: ゴミ箱へ移した件数。
+    @discardableResult
+    private func trashExports(of item: HistoryItem) -> Int {
+        var trashed = 0
+        lastTrashedExports = []
+        for record in loadExportRecords(for: item.url) {
+            let url = URL(fileURLWithPath: record.path)
+            guard url.standardizedFileURL != item.url.standardizedFileURL,
+                  let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  values.isRegularFile == true
+            else { continue }
+            if let recorded = record.modified, let current = values.contentModificationDate,
+               abs(current.timeIntervalSince(recorded)) > 1 {
+                continue
+            }
+            var resulting: NSURL?
+            if (try? fileManager.trashItem(at: url, resultingItemURL: &resulting)) != nil {
+                trashed += 1
+                if let resulting { lastTrashedExports.append(resulting as URL) }
+            }
+        }
+        return trashed
+    }
+
+    /// 書き出したファイルのうち、今も残っているもの（削除の確認に件数を出すのに使う）。
+    func existingExportCount(of items: [HistoryItem]) -> Int {
+        items.reduce(0) { total, item in
+            total + loadExportRecords(for: item.url).filter { fileManager.fileExists(atPath: $0.path) }.count
+        }
     }
 
     // MARK: - 文字起こし
@@ -718,8 +808,9 @@ final class HistoryStore: ObservableObject {
     func purgeExpired(now: Date = Date()) -> Int {
         reload()
         var removed = 0
+        // 期限切れの自動削除では、書き出したファイル（利用者が残すつもりで書き出したもの）には触れない。
         for item in items where Self.isExpired(item, now: now) {
-            if delete(item, reloading: false) { removed += 1 }
+            if delete(item, includingExports: false, reloading: false) { removed += 1 }
         }
         if removed > 0 { reload() }
         return removed
@@ -733,10 +824,19 @@ final class HistoryStore: ObservableObject {
         return item.date < expiration
     }
 
+    /// 履歴から削除する。本体と対になるファイルはディスクから消す。
+    /// - Parameter includingExports: true なら、この画像・動画から書き出したファイルもゴミ箱へ移す。
     @discardableResult
-    func delete(_ item: HistoryItem, reloading: Bool = true) -> Bool {
+    func delete(_ item: HistoryItem, includingExports: Bool = true, reloading: Bool = true) -> Bool {
         do {
             try fileManager.removeItem(at: item.url)
+            if includingExports { trashExports(of: item) }
+            // 文字起こし・サマリーの途中なら止める（消した動画のために裏で動き続けないように）。
+            if item.kind == .video {
+                TranscriptionCoordinator.shared.cancel(item.url)
+                TranscriptionCoordinator.shared.cancelSummary(item.url)
+            }
+            transcriptTextCache[item.url.standardizedFileURL.path] = nil
             for sidecar in sidecarURLs(for: item) {
                 try? fileManager.removeItem(at: sidecar)
             }

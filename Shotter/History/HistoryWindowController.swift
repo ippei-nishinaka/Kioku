@@ -140,7 +140,7 @@ struct HistoryView: View {
                     Button(removeTitle, role: .destructive) { store.removeAll(kind: filter.kind) }
                     Button("キャンセル", role: .cancel) {}
                 } message: {
-                    Text("\(shownItems.count) 件のファイルがディスクから削除されます。元に戻せません。")
+                    Text(removeAllMessage)
                 }
         }
         .padding(.horizontal, 14)
@@ -201,6 +201,12 @@ struct HistoryView: View {
         Self.removeTitle(for: filter)
     }
 
+    private var removeAllMessage: String {
+        let message = "\(shownItems.count) 件のファイルがディスクから削除されます。元に戻せません。"
+        let exports = store.existingExportCount(of: shownItems)
+        return exports > 0 ? message + "\nここから書き出したファイル \(exports) 件はゴミ箱へ移します。" : message
+    }
+
     private static func removeTitle(for filter: HistoryFilter) -> String {
         filter == .all ? "すべて削除" : "\(filter.title)をすべて削除"
     }
@@ -257,6 +263,9 @@ private struct HistoryCell: View {
     @State private var isRenaming = false
     @State private var draftName = ""
     @FocusState private var isNameFocused: Bool
+    /// 削除の確認（書き出したファイルがあるときだけ出す）に表示する件数。
+    @State private var exportCountToConfirm = 0
+    @State private var isConfirmingDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -314,9 +323,30 @@ private struct HistoryCell: View {
             Button("名前を変更…") { startRenaming() }
             Button("Finder で表示") { store.revealInFinder(item) }
             Divider()
+            Button("削除", role: .destructive) { requestDelete() }
+        }
+        .confirmationDialog(
+            "「\(item.displayName)」を削除しますか？",
+            isPresented: $isConfirmingDelete,
+            titleVisibility: .visible
+        ) {
             Button("削除", role: .destructive) { store.delete(item) }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("このファイルから書き出したファイル \(exportCountToConfirm) 件もゴミ箱へ移します。")
         }
         .help(item.kind == .video ? "クリックで動画エディタを開きます" : "クリックで注釈エディタを開きます")
+    }
+
+    /// 書き出したファイルがあれば、それもゴミ箱へ移すことを確かめてから消す。無ければこれまでどおりすぐ消す。
+    private func requestDelete() {
+        let count = store.existingExportCount(of: [item])
+        if count > 0 {
+            exportCountToConfirm = count
+            isConfirmingDelete = true
+        } else {
+            store.delete(item)
+        }
     }
 
     @ViewBuilder

@@ -721,6 +721,105 @@ enum DebugSupport {
         NSApp.terminate(nil)
     }
 
+    /// `--debug-history-exports <path>` で、履歴から書き出したファイルを削除のときにいっしょに片付けるかを確かめる。
+    /// 画像の保存先を一時フォルダへ切り替えて行うので、本物の履歴には触れない。
+    @MainActor
+    static func testHistoryExportsAndQuit() {
+        let outputPath: String? = {
+            guard let index = CommandLine.arguments.firstIndex(of: "--debug-history-exports"),
+                  CommandLine.arguments.indices.contains(index + 1)
+            else { return nil }
+            return CommandLine.arguments[index + 1]
+        }()
+        var report: [String] = []
+        func record(_ line: String) {
+            report.append(line)
+            log(line)
+            if let outputPath {
+                try? report.joined(separator: "\n").write(toFile: outputPath, atomically: true, encoding: .utf8)
+            }
+        }
+
+        let fileManager = FileManager.default
+        let work = fileManager.temporaryDirectory.appendingPathComponent("ShotterExportTest-\(UUID().uuidString)", isDirectory: true)
+        let historyFolder = work.appendingPathComponent("History", isDirectory: true)
+        let exportFolder = work.appendingPathComponent("Exports", isDirectory: true)
+        try? fileManager.createDirectory(at: historyFolder, withIntermediateDirectories: true)
+        try? fileManager.createDirectory(at: exportFolder, withIntermediateDirectories: true)
+
+        let originalDirectory = Preferences.saveDirectory(for: .image)
+        let originalRetention = Preferences.historyRetention
+        Preferences.setSaveDirectory(historyFolder, for: .image)
+        Preferences.historyRetention = .twoWeeks
+        let store = HistoryStore.shared
+        record("画像の保存先（検証用）: \(store.imageDirectory.path)")
+
+        var passed = false
+        if store.imageDirectory.standardizedFileURL.path == historyFolder.standardizedFileURL.path,
+           let image = solidImage(width: 200, height: 120) {
+            passed = runExportCleanupChecks(store: store, image: image, work: exportFolder, record: record)
+        } else {
+            record("✗ 検証用の保存先に切り替えられませんでした")
+        }
+        record("")
+        record(passed ? "→ 書き出したファイルの扱いは正しく動いています" : "→ 書き出したファイルの扱いに誤りがあります")
+
+        Preferences.setSaveDirectory(originalDirectory, for: .image)
+        Preferences.historyRetention = originalRetention
+        try? fileManager.removeItem(at: work)
+        store.reload()
+        NSApp.terminate(nil)
+    }
+
+    @MainActor
+    private static func runExportCleanupChecks(store: HistoryStore, image: CGImage, work: URL, record: (String) -> Void) -> Bool {
+        let fileManager = FileManager.default
+
+        func makeExport(_ name: String) -> URL {
+            let url = work.appendingPathComponent(name)
+            try? Data("export".utf8).write(to: url)
+            return url
+        }
+        func check(_ label: String, _ ok: Bool) -> Bool {
+            record("\(ok ? "✓" : "✗") \(label)")
+            return ok
+        }
+
+        var passed = true
+
+        // 1. 手で削除: 書き出したものはゴミ箱へ。書き出したあとに書き換えたものは残す。
+        guard let source = store.save(image) else { record("✗ テスト画像を保存できませんでした"); return false }
+        let plain = makeExport("plain.png")
+        let changed = makeExport("changed.txt")
+        store.recordExport(plain, from: source)
+        store.recordExport(changed, from: source)
+        try? fileManager.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: changed.path)
+        store.reload()
+        guard let item = store.items.first(where: { $0.url.standardizedFileURL == source.standardizedFileURL }) else {
+            record("✗ 履歴に出てきませんでした"); return false
+        }
+        passed = check("削除前の確認の件数: \(store.existingExportCount(of: [item])) 件（期待: 2）", store.existingExportCount(of: [item]) == 2) && passed
+        store.delete(item)
+        let trashed = store.lastTrashedExports
+        passed = check("書き出したファイルはゴミ箱へ移った", !fileManager.fileExists(atPath: plain.path) && trashed.count == 1) && passed
+        passed = check("書き換えたあとのファイルは残った", fileManager.fileExists(atPath: changed.path)) && passed
+        let exportsSidecar = source.deletingPathExtension().appendingPathExtension("exports.json")
+        passed = check("書き出し先の記録も消えた", !fileManager.fileExists(atPath: exportsSidecar.path)) && passed
+        for url in trashed { try? fileManager.removeItem(at: url) }
+
+        // 2. 期限切れの自動削除: 書き出したファイルには触れない。
+        let old = Date().addingTimeInterval(-30 * 24 * 60 * 60)
+        guard let expired = store.save(image, date: old) else { record("✗ テスト画像を保存できませんでした"); return false }
+        try? fileManager.setAttributes([.creationDate: old, .modificationDate: old], ofItemAtPath: expired.path)
+        let kept = makeExport("kept.png")
+        store.recordExport(kept, from: expired)
+        store.purgeExpired()
+        passed = check("期限切れで消えた画像の書き出しは残った", !fileManager.fileExists(atPath: expired.path) && fileManager.fileExists(atPath: kept.path)) && passed
+        passed = check("期限切れの記録のファイルも消えた", !fileManager.fileExists(atPath: expired.deletingPathExtension().appendingPathExtension("exports.json").path)) && passed
+
+        return passed
+    }
+
     /// `--debug-apply-check` で、オプションの変更が「直前に描いた注釈」へ
     /// 実際に反映されるかを確かめる。
     @MainActor

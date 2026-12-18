@@ -98,6 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugSupport.runVoiceprintMatchCheckAndQuit()
             return
         }
+        if CommandLine.arguments.contains("--debug-history-exports") {
+            DebugSupport.testHistoryExportsAndQuit()
+            return
+        }
         if CommandLine.arguments.contains("--debug-history-rename") {
             DebugSupport.runHistoryRenameCheckAndQuit()
             return
