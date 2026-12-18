@@ -240,16 +240,37 @@ fi
 
 echo "✅ ビルド成功: $APP_BUNDLE"
 
+# 指定した .app から起動している Shotter だけを終了させ、終わるまで待つ。
+# pkill -x Shotter だと /Applications 版や別のチェックアウトのビルドなど、
+# 動いている Shotter をすべて巻き込んで落としてしまう (Issue #24)。
+# 実行ファイルのフルパスを行頭で照合するので、同じパスを引数に含むシェルなどにも一致しない。
+# open で起動したプロセスの引数は NFD (濁点が分かれた形) になるので、NFC と NFD の両方で照合する。
+stop_app_at() {
+    local exe="$1/Contents/MacOS/$APP_NAME"
+    local nfc nfd pattern
+    nfc="$(printf '%s' "$exe" | iconv -f UTF-8-MAC -t UTF-8 2>/dev/null || printf '%s' "$exe")"
+    nfd="$(printf '%s' "$nfc" | iconv -f UTF-8 -t UTF-8-MAC 2>/dev/null || printf '%s' "$exe")"
+    nfc="$(printf '%s' "$nfc" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+    nfd="$(printf '%s' "$nfd" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+    pattern="^($nfc|$nfd)( |\$)"
+    pkill -f "$pattern" 2>/dev/null || return 0
+    for _ in $(seq 1 50); do
+        pgrep -f "$pattern" >/dev/null 2>&1 || return 0
+        sleep 0.1
+    done
+}
+
 if [ "$RUN_AFTER_BUILD" = "yes" ]; then
-    # すでに起動していれば一度終了させる
-    pkill -x "$APP_NAME" 2>/dev/null || true
+    # このビルドがすでに起動していれば一度終了させる (他の Shotter には触らない)
+    stop_app_at "$APP_BUNDLE"
     open "$APP_BUNDLE"
     echo "🚀 起動しました (メニューバー右側のアイコンを確認してください)"
 fi
 
 if [ "$INSTALL_AFTER_BUILD" = "yes" ]; then
     INSTALLED_APP="/Applications/$APP_NAME.app"
-    pkill -x "$APP_NAME" 2>/dev/null || true
+    # 置き換える /Applications 版だけを終了させる
+    stop_app_at "$INSTALLED_APP"
     rm -rf "$INSTALLED_APP"
     ditto "$APP_BUNDLE" "$INSTALLED_APP"
     echo "📦 /Applications/$APP_NAME.app に入れました（Dock・Launchpad・Spotlight から起動できます）"
