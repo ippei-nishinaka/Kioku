@@ -157,7 +157,8 @@ for arch in "${ARCHS[@]}"; do
         -framework IOKit \
         -framework Vision \
         -framework Speech \
-        -framework CoreAudio
+        -framework CoreAudio \
+        -framework WebKit
     SLICES+=("$OBJ_DIR/$APP_NAME-$arch")
 done
 
