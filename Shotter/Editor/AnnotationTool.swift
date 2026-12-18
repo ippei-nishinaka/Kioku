@@ -39,7 +39,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         switch self {
         case .select:          return "Edit"
         case .arrow:           return "Arrow"
-        case .rectangle:       return "Outline"
+        case .rectangle:       return "Rectangle"
         case .filledRectangle: return "Block"
         case .ellipse:         return "Circle"
         case .line:            return "Line"
@@ -124,7 +124,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         switch self {
         case .select:          return "e"
         case .arrow:           return "a"
-        case .rectangle:       return "o"
+        case .rectangle:       return "r"
         case .filledRectangle: return "b"
         case .ellipse:         return "c"
         case .line:            return "l"

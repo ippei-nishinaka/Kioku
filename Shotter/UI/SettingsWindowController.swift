@@ -565,7 +565,7 @@ struct SettingsView: View {
             } header: {
                 Text("見た目")
             } footer: {
-                footnote("オフでも、エディタで S / R キーを押せばその 1 枚だけ切り替えられます。")
+                footnote("オフでも、エディタのツールバーのボタンでその 1 枚だけ切り替えられます。")
             }
 
             Section("画像の形式") {
@@ -649,7 +649,7 @@ struct SettingsView: View {
                     combo: $model.overlayHotKey,
                     failed: model.overlayHotKeyFailed
                 )
-                shortcutGuideRow("フリーハンド / 四角 / 直線", keys: "1 / 2 / 3（または D / O / L）")
+                shortcutGuideRow("フリーハンド / 四角 / 直線", keys: "1 / 2 / 3（または D / R / L）")
                 shortcutGuideRow("一時停止（図を残して下の画面を操作）", keys: "Space（または P）")
                 shortcutGuideRow("すべて消去 / 1つ戻す", keys: "C または Delete / ⌘Z")
                 shortcutGuideRow("終了（図を消して閉じる）", keys: "描き込み中に Esc")

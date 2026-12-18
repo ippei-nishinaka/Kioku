@@ -4,14 +4,11 @@ import AppKit
 @MainActor
 enum EditorKeyCommands {
 
-    /// - Parameter extraCharacter: 修飾キーなしで押された文字のうち、エディタ固有のもの（静止画の S / R など）。
-    ///   処理したら true を返す。ツールの切り替えより先に聞く。
     /// - Returns: 処理したら true（イベントを飲み込む）。
     static func handle(
         _ event: NSEvent,
         store: AnnotationStore,
-        canvas: AnnotationCanvasView?,
-        extraCharacter: (Character) -> Bool = { _ in false }
+        canvas: AnnotationCanvasView?
     ) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let hasCommand = flags.contains(.command)
@@ -50,8 +47,6 @@ enum EditorKeyCommands {
         guard let character = event.charactersIgnoringModifiers?.lowercased().first else {
             return false
         }
-
-        if extraCharacter(character) { return true }
 
         guard let tool = AnnotationTool.allCases.first(where: { $0.shortcutKey == character }) else {
             return false
