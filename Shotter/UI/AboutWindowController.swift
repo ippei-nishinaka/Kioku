@@ -61,8 +61,8 @@ struct AboutView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "camera")
-                .font(.system(size: 34))
+            Image(nsImage: AppGlyph.templateImage(pointSize: 34))
+                .renderingMode(.template)
                 .foregroundStyle(Color.accentColor)
 
             VStack(alignment: .leading, spacing: 2) {
