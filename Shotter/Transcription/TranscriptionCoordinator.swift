@@ -461,7 +461,7 @@ final class TranscriptionCoordinator: ObservableObject {
         return nearest.speaker
     }
 
-    private static func overlap(_ a0: Double, _ a1: Double, _ b0: Double, _ b1: Double) -> Double {
+    static func overlap(_ a0: Double, _ a1: Double, _ b0: Double, _ b1: Double) -> Double {
         max(0, min(a1, b1) - max(a0, b0))
     }
 

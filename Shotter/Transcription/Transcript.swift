@@ -192,13 +192,14 @@ struct Transcript: Codable, Equatable {
     }
 
     /// 同じ人が続けて話している区切りを 1 つにまとめる（読みやすさのため。字幕では使わない）。
-    func groupedTurns() -> [Turn] {
+    /// - Parameter mergingGap: 同じ人の区切りどうしの間が、この秒数より短ければ 1 つにまとめる。nil ならまとめず 1 つずつ返す（収録中に一文ごとに出すとき）。
+    func groupedTurns(mergingGap: Double? = 2.0) -> [Turn] {
         var turns: [Turn] = []
         for segment in segments {
             // 話者分離が 1 人を 2 人に分けてしまい、同じ名前をつけ直した場合もまとめる。
-            if var last = turns.last,
+            if let mergingGap, var last = turns.last,
                speakerName(for: last.speakerKey) == speakerName(for: segment.speakerKey),
-               segment.start - last.end < 2.0 {
+               segment.start - last.end < mergingGap {
                 last.end = max(last.end, segment.end)
                 last.text += Self.joiner(between: last.text, and: segment.text) + segment.text
                 last.segmentIDs.append(segment.id)

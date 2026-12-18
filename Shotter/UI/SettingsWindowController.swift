@@ -45,6 +45,18 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    @Published var consultationHotKey: KeyCombo? {
+        didSet {
+            guard consultationHotKey != oldValue else { return }
+            Preferences.consultationHotKey = consultationHotKey
+            consultationHotKeyFailed = !CaptureCoordinator.shared.applyHotKey(consultationHotKey, for: .consultation)
+        }
+    }
+
+    @Published var liveTranscription: Bool {
+        didSet { Preferences.liveTranscription = liveTranscription }
+    }
+
     @Published var overlayColor: NSColor {
         didSet {
             Preferences.overlayColor = overlayColor
@@ -253,6 +265,18 @@ final class SettingsModel: ObservableObject {
         didSet { Preferences.ownSpeakerName = ownSpeakerName }
     }
 
+    @Published var copilotURL: String {
+        didSet { Preferences.copilotURL = copilotURL }
+    }
+
+    @Published var copilotModel: String {
+        didSet { Preferences.copilotModel = copilotModel }
+    }
+
+    @Published var consultationPreamble: String {
+        didSet { Preferences.consultationPreamble = consultationPreamble }
+    }
+
     @Published var imageFormat: ImageFormat {
         didSet { Preferences.imageFormat = imageFormat }
     }
@@ -267,6 +291,7 @@ final class SettingsModel: ObservableObject {
     @Published var textHotKeyFailed = false
     @Published var recordingHotKeyFailed = false
     @Published var overlayHotKeyFailed = false
+    @Published var consultationHotKeyFailed = false
 
     @Published var launchAtLogin: Bool {
         didSet {
@@ -292,6 +317,8 @@ final class SettingsModel: ObservableObject {
         textHotKey = Preferences.textRecognitionHotKey
         recordingHotKey = Preferences.recordingHotKey
         overlayHotKey = Preferences.overlayHotKey
+        consultationHotKey = Preferences.consultationHotKey
+        liveTranscription = Preferences.liveTranscription
         overlayColor = Preferences.overlayColor
         overlayLineWidth = Preferences.overlayLineWidth
         overlayDefaultTool = Preferences.overlayDefaultTool
@@ -313,6 +340,9 @@ final class SettingsModel: ObservableObject {
         summarizesTranscript = Preferences.summarizesTranscript
         separatesSpeakers = Preferences.separatesSpeakers
         ownSpeakerName = Preferences.ownSpeakerName
+        copilotURL = Preferences.copilotURL
+        copilotModel = Preferences.copilotModel
+        consultationPreamble = Preferences.consultationPreamble
         imageFormat = Preferences.imageFormat
         jpegQuality = Preferences.jpegQuality
         loginItemMessage = message(for: LoginItemManager.state)
@@ -336,6 +366,8 @@ final class SettingsModel: ObservableObject {
         textHotKey = .defaultTextRecognition
         recordingHotKey = .defaultScreenRecording
         overlayHotKey = .defaultScreenOverlay
+        consultationHotKey = .defaultConsultation
+        liveTranscription = true
         overlayColor = .systemRed
         overlayLineWidth = 5
         overlayDefaultTool = .freehand
@@ -356,6 +388,9 @@ final class SettingsModel: ObservableObject {
         transcriptionLanguage = .default
         summarizesTranscript = true
         separatesSpeakers = true
+        copilotURL = Preferences.defaultCopilotURL
+        copilotModel = Preferences.defaultCopilotModel
+        consultationPreamble = ConsultationPrompt.defaultPreamble
         imageFormat = .png
         jpegQuality = 0.9
     }
@@ -539,6 +574,7 @@ struct SettingsView: View {
                 hotKeyRow(title: HotKeyAction.textRecognition.title, combo: $model.textHotKey, failed: model.textHotKeyFailed)
                 hotKeyRow(title: HotKeyAction.screenRecording.title, combo: $model.recordingHotKey, failed: model.recordingHotKeyFailed)
                 hotKeyRow(title: HotKeyAction.screenOverlay.title, combo: $model.overlayHotKey, failed: model.overlayHotKeyFailed)
+                hotKeyRow(title: HotKeyAction.consultation.title, combo: $model.consultationHotKey, failed: model.consultationHotKeyFailed)
             } header: {
                 Text("グローバルホットキー")
             } footer: {
@@ -762,6 +798,44 @@ struct SettingsView: View {
                         .frame(width: 160)
                 }
                 VoiceprintList()
+            }
+
+            Section {
+                LabeledContent("Copilot の URL") {
+                    TextField("", text: $model.copilotURL, prompt: Text(Preferences.defaultCopilotURL))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 280)
+                }
+                LabeledContent("モデル") {
+                    TextField("", text: $model.copilotModel, prompt: Text("空欄なら変えない（例: Sonnet）"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 280)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("プロンプト（会議の記録の前に付ける指示）")
+                        Spacer()
+                        Button("既定に戻す") { model.consultationPreamble = ConsultationPrompt.defaultPreamble }
+                            .controlSize(.small)
+                            .disabled(model.consultationPreamble == ConsultationPrompt.defaultPreamble)
+                    }
+                    TextEditor(text: $model.consultationPreamble)
+                        .font(.system(size: 12))
+                        .frame(height: 76)
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.15)))
+                }
+                Toggle("収録中にその場で文字起こしする（ショートカットで相談するときに使う）", isOn: $model.liveTranscription)
+                if model.liveTranscription, !LiveTranscriber.isSupported {
+                    Label("収録中の文字起こしは macOS 26 以降で使えます。", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            } header: {
+                Text("会議の相談（Copilot）")
+            } footer: {
+                footnote("モデルは、Copilot の画面の選択ボタンを押して選びます。画面が変わって選べなかったときは、そのままの選択で入力します。収録中は「収録中の会議について相談」のショートカット（グローバルホットキーで変えられます）、収録後は文字起こしの「相談…」で、会議の内容と質問を Copilot の入力欄に入れます。送信と回答を読むのはご自身で行います。ここに書いた会議の内容は、送信すると Microsoft（会社の Copilot）へ渡ります。")
             }
 
             Section {

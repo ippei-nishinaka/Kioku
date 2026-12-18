@@ -45,6 +45,10 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// ウィンドウが閉じられるなどして、こちらが止める前に収録が止まったとき（メインスレッドで呼ぶ）。
     var onUnexpectedStop: ((Error) -> Void)?
 
+    /// 収録している音声を、書き込みと同じものをそのまま受け取る（収録中のライブ文字起こし用）。
+    /// 収録のキュー（sampleQueue）から呼ぶ。`start()` の前に設定する。
+    var liveAudioHandler: (@Sendable (CMSampleBuffer, RecordingAudioTrack) -> Void)?
+
     let pixelSize: CGSize
 
     /// 1 ポイントあたりのピクセル数（収録したウィンドウの大きさ基準）。
@@ -126,7 +130,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
         if options.recordsMicrophone {
             let microphone = try MicrophoneCapture(deviceID: options.microphoneDeviceID, queue: sampleQueue) { [weak self] buffer in
-                self?.writer.appendAudio(buffer, track: .microphone)
+                self?.deliverAudio(buffer, track: .microphone)
             }
             self.microphone = microphone
             microphone.start()
@@ -141,6 +145,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             sampleQueue.sync { writer.cancel() }
             throw error
         }
+    }
+
+    /// 録った音声を、収録ファイルと、収録中のライブ文字起こしの両方へ渡す。
+    private func deliverAudio(_ buffer: CMSampleBuffer, track: RecordingAudioTrack) {
+        writer.appendAudio(buffer, track: track)
+        liveAudioHandler?(buffer, track)
     }
 
     private static func configureAudio(_ configuration: SCStreamConfiguration) {
@@ -217,7 +227,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             }
 
         case .audio:
-            writer.appendAudio(sampleBuffer, track: .system)
+            deliverAudio(sampleBuffer, track: .system)
 
         default:
             break

@@ -69,6 +69,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if DebugSupport.shouldOpenOnboarding {
             DebugSupport.openOnboardingAndDump()
         }
+        if CommandLine.arguments.contains("--debug-copilot") {
+            DebugSupport.openCopilotSpike()
+        }
+        if CommandLine.arguments.contains("--debug-consultation") {
+            DebugSupport.runConsultationCheck()
+        }
         if CommandLine.arguments.contains("--debug-loginitem") {
             DebugSupport.dumpLoginItemStatusAndQuit()
         }

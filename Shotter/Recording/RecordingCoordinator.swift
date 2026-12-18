@@ -249,6 +249,7 @@ final class RecordingCoordinator: ObservableObject {
 
         Task { [weak self] in
             await body(recorder)
+            LiveTranscriber.shared.end()
             guard let self else { return }
             self.recorder = nil
             self.targetAppName = nil
@@ -411,7 +412,16 @@ final class RecordingCoordinator: ObservableObject {
                 : "収録が中断されたため、ここまでを保存しました"
             self?.stop(reason: reason)
         }
-        try await recorder.start()
+        recorder.liveAudioHandler = LiveTranscriber.shared.begin(
+            recordsSystemAudio: options.recordsSystemAudio,
+            recordsMicrophone: options.recordsMicrophone
+        )
+        do {
+            try await recorder.start()
+        } catch {
+            LiveTranscriber.shared.end()
+            throw error
+        }
 
         self.recorder = recorder
         targetAppName = appName
@@ -474,6 +484,7 @@ final class RecordingCoordinator: ObservableObject {
     }
 
     private func cleanUpAfterFailure() {
+        LiveTranscriber.shared.end()
         stopTicker()
         recorder = nil
         meetingContext = nil

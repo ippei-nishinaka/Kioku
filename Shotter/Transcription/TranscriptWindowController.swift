@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -9,9 +10,28 @@ final class TranscriptViewModel: ObservableObject {
     typealias Turn = Transcript.Turn
 
     let videoURL: URL
-    @Published private(set) var transcript: Transcript?
+    @Published private(set) var transcript: Transcript? {
+        didSet { refreshTurns() }
+    }
+    /// 発言（同じ人の続けての区切りをまとめたもの）。`transcript` が変わるたびに 1 回だけ作る。
+    private(set) var turns: [Turn] = []
+    /// 収録中のライブ文字起こしを映すときだけ入る。動画の文字起こしではないので、保存や声紋の登録はしない。
+    let live: LiveTranscriber?
+    private var liveObservation: AnyCancellable?
+
+    var isLive: Bool { live != nil }
+
+    /// 収録中の文字起こしを映す。
+    init(live: LiveTranscriber) {
+        self.live = live
+        videoURL = URL(fileURLWithPath: "/Shotter-live-transcript")
+        transcript = live.transcript
+        refreshTurns() // init の中では didSet が呼ばれない
+        liveObservation = live.$transcript.sink { [weak self] in self?.transcript = $0 }
+    }
 
     init(videoURL: URL) {
+        self.live = nil
         self.videoURL = videoURL
         reload()
         #if DEBUG
@@ -27,11 +47,13 @@ final class TranscriptViewModel: ObservableObject {
     }
 
     func reload() {
+        if let live { transcript = live.transcript; return }
         transcript = HistoryStore.shared.loadTranscript(for: videoURL)
     }
 
-    var turns: [Turn] {
-        transcript?.groupedTurns() ?? []
+    private func refreshTurns() {
+        // 収録中は、一文ごとに行を分けて出す（まとめると、段落が伸びるだけで遅く見える）。
+        turns = transcript?.groupedTurns(mergingGap: isLive ? nil : 2.0) ?? []
     }
 
     // MARK: 検索・絞り込み
@@ -100,10 +122,14 @@ final class TranscriptViewModel: ObservableObject {
         guard !name.isEmpty, var transcript, let index = transcript.speakers.firstIndex(where: { $0.key == key }) else { return }
 
         var speaker = transcript.speakers[index]
+        if speaker.isMe { Preferences.ownSpeakerName = name }
+        if let live {
+            // 収録中の文字起こしは保存しない。名前と声紋は LiveTranscriber が持つ。
+            live.rename(key, to: name, registersVoiceprint: registersVoiceprint)
+            return
+        }
         speaker.name = name
-        if speaker.isMe {
-            Preferences.ownSpeakerName = name
-        } else if registersVoiceprint, let embedding = speaker.embedding {
+        if !speaker.isMe, registersVoiceprint, let embedding = speaker.embedding {
             let id = VoiceprintStore.shared.register(name: name, embedding: embedding, existingID: speaker.voiceprintID)
             speaker.voiceprintID = id
             let videoURL = videoURL
@@ -116,7 +142,7 @@ final class TranscriptViewModel: ObservableObject {
 
     /// 発言の話者を付け替える（話者分離の聞き間違いを直す）。
     func reassign(_ turn: Turn, to key: String) {
-        guard var transcript else { return }
+        guard !isLive, var transcript else { return }
         let ids = Set(turn.segmentIDs)
         for index in transcript.segments.indices where ids.contains(transcript.segments[index].id) {
             transcript.segments[index].speakerKey = key
@@ -134,6 +160,9 @@ final class TranscriptViewModel: ObservableObject {
     var title: String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy/MM/dd HH:mm"
+        if let live {
+            return "会議の記録（収録中・" + formatter.string(from: live.startDate ?? Date()) + " 開始）"
+        }
         let date = (try? videoURL.resourceValues(forKeys: [.creationDateKey]))?.creationDate
         return "会議の記録" + (date.map { "（\(formatter.string(from: $0))）" } ?? "")
     }
@@ -148,7 +177,7 @@ final class TranscriptViewModel: ObservableObject {
     func export(_ format: Transcript.ExportFormat) {
         guard let transcript else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = videoURL.deletingPathExtension().lastPathComponent + "." + format.fileExtension
+        panel.nameFieldStringValue = (isLive ? "会議の記録" : videoURL.deletingPathExtension().lastPathComponent) + "." + format.fileExtension
         panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension) ?? .plainText]
         panel.directoryURL = Preferences.lastSaveDirectory
         NSApp.activate(ignoringOtherApps: true)
@@ -190,7 +219,7 @@ struct TranscriptView: View {
             Divider()
             content
         }
-        .frame(minWidth: 520, minHeight: 420)
+        .frame(minWidth: model.isLive ? 380 : 520, minHeight: 420)
     }
 
     private var job: TranscriptionCoordinator.Job? {
@@ -220,6 +249,14 @@ struct TranscriptView: View {
                     } label: {
                         Label("コピー", systemImage: "doc.on.doc")
                     }
+                    if !model.isLive {
+                        Button {
+                            ConsultationWindowController.show(model: model)
+                        } label: {
+                            Label("相談…", systemImage: "bubble.left.and.text.bubble.right")
+                        }
+                        .help("この会議の内容について Copilot に相談する")
+                    }
                     Menu {
                         ForEach(Transcript.ExportFormat.allCases) { format in
                             Button(format.title) { model.export(format) }
@@ -228,12 +265,14 @@ struct TranscriptView: View {
                         Label("書き出す", systemImage: "square.and.arrow.up")
                     }
                     .fixedSize()
-                    Button {
-                        confirmsRedo = true
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
+                    if !model.isLive {
+                        Button {
+                            confirmsRedo = true
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .help("文字起こしをやり直す（名前をつけた話者や直した内容は消えます）")
                     }
-                    .help("文字起こしをやり直す（名前をつけた話者や直した内容は消えます）")
                 }
             }
 
@@ -245,7 +284,9 @@ struct TranscriptView: View {
                         }
                     }
                 }
-                Text("名前をクリックすると変えられます。相手に名前をつけると声紋を覚え、次の会議から自動でその名前になります。")
+                Text(model.isLive
+                     ? "名前をクリックすると変えられます。相手の声は、約 20〜30 秒ごとに聞き分け直します（最初の結果が出るまでは「相手」）。声紋もここで覚えられます。"
+                     : "名前をクリックすると変えられます。相手に名前をつけると声紋を覚え、次の会議から自動でその名前になります。")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
@@ -421,7 +462,9 @@ struct TranscriptView: View {
             }
             .frame(maxWidth: .infinity)
         } else if let transcript = model.transcript {
-            if transcript.segments.isEmpty {
+            if transcript.segments.isEmpty, model.isLive {
+                emptyMessage("まだ聞き取れていません。", detail: "話し始めると、ここに出ます。")
+            } else if transcript.segments.isEmpty {
                 emptyMessage("発言が見つかりませんでした。", detail: "音が小さすぎるか、設定の言語（\(TranscriptionLanguage(rawValue: transcript.language)?.title ?? transcript.language)）と違う言葉の可能性があります。")
             } else if model.visibleTurns.isEmpty {
                 VStack(spacing: 8) {
@@ -630,19 +673,35 @@ struct TranscriptView: View {
     }
 
     private func turnList(_ transcript: Transcript) -> some View {
+        ScrollViewReader { proxy in
+            turnScroll(transcript)
+                // 収録中は、新しい発言や話している途中の文の伸びを、いちばん下で追いかける（絞り込み中は動かさない）。
+                .onChange(of: model.turns.last.map { "\($0.id)\($0.text.count)" }) { _ in
+                    if model.isLive, !model.isFiltering { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+        }
+    }
+
+    private func turnScroll(_ transcript: Transcript) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                summarySection(transcript)
+                if !model.isLive { summarySection(transcript) }
 
                 ForEach(model.visibleTurns) { turn in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Button(Transcript.clock(turn.start)) {
-                            VideoEditorWindowController.present(url: model.videoURL, at: turn.start)
+                        Group {
+                            if model.isLive {
+                                Text(Transcript.clock(turn.start)).foregroundStyle(.secondary)
+                            } else {
+                                Button(Transcript.clock(turn.start)) {
+                                    VideoEditorWindowController.present(url: model.videoURL, at: turn.start)
+                                }
+                                .buttonStyle(.link)
+                                .help("動画エディタでこの位置を開く")
+                            }
                         }
-                        .buttonStyle(.link)
                         .font(.system(size: 11, design: .monospaced))
                         .frame(width: 58, alignment: .trailing)
-                        .help("動画エディタでこの位置を開く")
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(transcript.speakerName(for: turn.speakerKey))
@@ -657,14 +716,17 @@ struct TranscriptView: View {
                     }
                     .contextMenu {
                         Button("この人の発言だけ表示") { model.speakerFilter = [turn.speakerKey] }
-                        Menu("話者を変更") {
-                            ForEach(transcript.speakers) { speaker in
-                                Button(speaker.name) { model.reassign(turn, to: speaker.key) }
-                                    .disabled(speaker.key == turn.speakerKey)
+                        if !model.isLive {
+                            Menu("話者を変更") {
+                                ForEach(transcript.speakers) { speaker in
+                                    Button(speaker.name) { model.reassign(turn, to: speaker.key) }
+                                        .disabled(speaker.key == turn.speakerKey)
+                                }
                             }
                         }
                     }
                 }
+                Color.clear.frame(height: 1).id("bottom")
             }
             .padding(14)
         }

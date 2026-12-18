@@ -38,6 +38,12 @@ struct KeyCombo: Equatable {
         modifiers: UInt32(controlKey | shiftKey)
     )
 
+    /// 収録中の会議について相談するときの既定値: ⌃⇧C（Copilot / Consult の C）。
+    static let defaultConsultation = KeyCombo(
+        keyCode: UInt32(kVK_ANSI_C),
+        modifiers: UInt32(controlKey | shiftKey)
+    )
+
     // MARK: - NSEvent との相互変換
 
     init(keyCode: UInt32, modifiers: UInt32) {

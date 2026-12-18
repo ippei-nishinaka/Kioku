@@ -37,6 +37,9 @@ final class CaptureCoordinator {
         if !applyHotKey(Preferences.overlayHotKey, for: .screenOverlay) {
             failed.append(.screenOverlay)
         }
+        if !applyHotKey(Preferences.consultationHotKey, for: .consultation) {
+            failed.append(.consultation)
+        }
         return failed
     }
 
@@ -56,6 +59,7 @@ final class CaptureCoordinator {
             case .textRecognition: CaptureCoordinator.shared.startTextRecognitionCapture()
             case .screenRecording: RecordingCoordinator.shared.toggle()
             case .screenOverlay:   OverlayCoordinator.shared.activateOrResume()
+            case .consultation:    ConsultationWindowController.showForRecording()
             }
         }
     }

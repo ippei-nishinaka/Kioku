@@ -33,14 +33,25 @@ enum SpeakerDiarizer {
         return nil
     }
 
-    /// - Parameter progress: 0〜1。
-    static func diarize(_ audioURL: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> DiarizationOutput {
+    /// - Parameters:
+    ///   - knownSpeakers: すでに分かっている話者（名前 → 声紋）。近い区間はその名前で返す。残りは「N1」「N2」…の新しい話者になる。
+    ///   - progress: 0〜1。
+    static func diarize(
+        _ audioURL: URL,
+        knownSpeakers: [String: [Float]] = [:],
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> DiarizationOutput {
         if let reason = unavailableReason { throw TranscriptionError.diarizerFailed(reason) }
 
         let outputURL = audioURL.deletingLastPathComponent().appendingPathComponent("diarization.json")
         let process = Process()
         process.executableURL = helperURL
         process.arguments = [audioURL.path, outputURL.path]
+        if !knownSpeakers.isEmpty {
+            let knownURL = audioURL.deletingLastPathComponent().appendingPathComponent("known-speakers.json")
+            try JSONEncoder().encode(knownSpeakers).write(to: knownURL, options: .atomic)
+            process.arguments! += ["--known", knownURL.path]
+        }
         let errorPipe = Pipe()
         process.standardError = errorPipe
         process.standardOutput = FileHandle.nullDevice
