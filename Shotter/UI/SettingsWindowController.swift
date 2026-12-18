@@ -257,6 +257,10 @@ final class SettingsModel: ObservableObject {
         didSet { Preferences.summarizesTranscript = summarizesTranscript }
     }
 
+    @Published var usesScreenVocabulary: Bool {
+        didSet { Preferences.usesScreenVocabulary = usesScreenVocabulary }
+    }
+
     @Published var separatesSpeakers: Bool {
         didSet { Preferences.separatesSpeakers = separatesSpeakers }
     }
@@ -338,6 +342,7 @@ final class SettingsModel: ObservableObject {
         autoTranscription = Preferences.autoTranscription
         transcriptionLanguage = Preferences.transcriptionLanguage
         summarizesTranscript = Preferences.summarizesTranscript
+        usesScreenVocabulary = Preferences.usesScreenVocabulary
         separatesSpeakers = Preferences.separatesSpeakers
         ownSpeakerName = Preferences.ownSpeakerName
         copilotURL = Preferences.copilotURL
@@ -387,6 +392,7 @@ final class SettingsModel: ObservableObject {
         autoTranscription = .meetings
         transcriptionLanguage = .default
         summarizesTranscript = true
+        usesScreenVocabulary = true
         separatesSpeakers = true
         copilotURL = Preferences.defaultCopilotURL
         copilotModel = Preferences.defaultCopilotModel
@@ -776,6 +782,7 @@ struct SettingsView: View {
                         Text(language.title).tag(language)
                     }
                 }
+                Toggle("画面に映った語（名前・用語）を聞き取りのヒントにする", isOn: $model.usesScreenVocabulary)
                 Toggle("重要事項と TODO のサマリーを作成する", isOn: $model.summarizesTranscript)
                 if model.summarizesTranscript, let reason = TranscriptSummarizer.unavailableReason {
                     Label(reason, systemImage: "exclamationmark.triangle.fill")

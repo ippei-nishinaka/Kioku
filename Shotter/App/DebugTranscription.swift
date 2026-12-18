@@ -39,6 +39,9 @@ extension DebugSupport {
                 log("エンジン: \(transcript.engine)  所要: \(Int(Date().timeIntervalSince(started))) 秒")
                 log("話者: " + transcript.speakers.map { "\($0.key)=\($0.name)\($0.voiceprintID != nil ? "(声紋一致)" : "")" }.joined(separator: ", "))
                 for note in transcript.notes { log("注意: \(note)") }
+                if let vocabulary = transcript.vocabulary {
+                    log("画面から拾った語（\(vocabulary.count)）: " + vocabulary.joined(separator: ", "))
+                }
                 log(transcript.exported(as: .text, title: "test"))
             } else {
                 log("文字起こしの結果がありません")

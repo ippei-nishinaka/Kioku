@@ -54,19 +54,22 @@ enum SpeechEngine {
         return "Apple SFSpeechRecognizer"
     }
 
-    /// - Parameter progress: 0〜1。
+    /// - Parameters:
+    ///   - vocabulary: 出てきそうな語（画面から拾った固有名詞など）。認識の候補が近いとき、この語のほうへ寄せる。
+    ///   - progress: 0〜1。
     static func transcribe(
         _ url: URL,
         duration: Double,
         language: TranscriptionLanguage,
+        vocabulary: [String] = [],
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [RecognizedPhrase] {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            return try await ModernSpeechEngine.transcribe(url, duration: duration, locale: language.locale, progress: progress)
+            return try await ModernSpeechEngine.transcribe(url, duration: duration, locale: language.locale, vocabulary: vocabulary, progress: progress)
         }
         #endif
-        return try await LegacySpeechEngine.transcribe(url, duration: duration, locale: language.locale, progress: progress)
+        return try await LegacySpeechEngine.transcribe(url, duration: duration, locale: language.locale, vocabulary: vocabulary, progress: progress)
     }
 }
 
@@ -81,6 +84,7 @@ private enum ModernSpeechEngine {
         _ url: URL,
         duration: Double,
         locale: Locale,
+        vocabulary: [String],
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [RecognizedPhrase] {
         guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
@@ -99,6 +103,13 @@ private enum ModernSpeechEngine {
 
         let file = try AVAudioFile(forReading: url)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
+        // 試した限り、SpeechTranscriber は語のヒントを渡しても結果が変わらない（DictationTranscriber は反映する）。
+        // 将来効くようになったときのために渡しておき、聞き違いは VocabularyCorrector で直す。
+        if !vocabulary.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = vocabulary
+            try await analyzer.setContext(context)
+        }
 
         let collector = Task { () throws -> [RecognizedPhrase] in
             var phrases: [RecognizedPhrase] = []
@@ -155,6 +166,7 @@ private enum LegacySpeechEngine {
         _ url: URL,
         duration: Double,
         locale: Locale,
+        vocabulary: [String],
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [RecognizedPhrase] {
         guard await requestAuthorization() else { throw TranscriptionError.notAuthorized }
@@ -174,7 +186,7 @@ private enum LegacySpeechEngine {
             try AudioTrackExtractor.slice(url, from: offset, to: end, into: chunkURL)
             defer { try? FileManager.default.removeItem(at: chunkURL) }
 
-            let chunkPhrases = try await recognize(chunkURL, with: recognizer)
+            let chunkPhrases = try await recognize(chunkURL, with: recognizer, vocabulary: vocabulary)
             phrases += chunkPhrases.map {
                 RecognizedPhrase(start: $0.start + offset, end: $0.end + offset, text: $0.text)
             }
@@ -193,8 +205,9 @@ private enum LegacySpeechEngine {
         }
     }
 
-    private static func recognize(_ url: URL, with recognizer: SFSpeechRecognizer) async throws -> [RecognizedPhrase] {
+    private static func recognize(_ url: URL, with recognizer: SFSpeechRecognizer, vocabulary: [String]) async throws -> [RecognizedPhrase] {
         let request = SFSpeechURLRecognitionRequest(url: url)
+        request.contextualStrings = vocabulary
         request.shouldReportPartialResults = false
         request.addsPunctuation = true
         request.taskHint = .dictation

@@ -91,6 +91,8 @@ struct Transcript: Codable, Equatable {
     var speakerSpans: [SpeakerSpan]? = nil
     /// 重要事項と TODO のサマリー（Apple Intelligence で作ったときだけ）。
     var summary: Summary? = nil
+    /// 動画に映った文字から拾い、文字起こしのヒントにした語（Issue #29。拾わなかったときは nil）。
+    var vocabulary: [String]? = nil
 
     func speaker(for key: String) -> Speaker? {
         speakers.first { $0.key == key }
