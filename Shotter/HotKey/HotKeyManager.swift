@@ -8,6 +8,7 @@ enum HotKeyAction: UInt32, CaseIterable {
     case textRecognition = 3
     case screenRecording = 4
     case screenOverlay = 5
+    case consultation = 6
 
     var title: String {
         switch self {
@@ -16,6 +17,7 @@ enum HotKeyAction: UInt32, CaseIterable {
         case .textRecognition: return "文字を読み取ってコピー"
         case .screenRecording: return "ウィンドウを収録"
         case .screenOverlay:   return "画面に描き込む"
+        case .consultation:    return "収録中の会議について相談"
         }
     }
 }

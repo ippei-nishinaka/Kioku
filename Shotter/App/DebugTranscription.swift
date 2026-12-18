@@ -5,7 +5,7 @@ extension DebugSupport {
 
     /// ウィンドウの中身を PNG に書き出す。
     @MainActor
-    private static func writePNG(of window: NSWindow?, to url: URL) {
+    static func writePNG(of window: NSWindow?, to url: URL) {
         guard let view = window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             log("書き出せません: \(url.lastPathComponent)")
             return

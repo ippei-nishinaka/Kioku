@@ -3,7 +3,7 @@ import Foundation
 
 // Shotter から呼ばれる話者分離の補助ツール。
 //
-//   shotter-diarize <音声ファイル> <結果の JSON> [--similarity <0〜1>]
+//   shotter-diarize <音声ファイル> <結果の JSON> [--similarity <0〜1>] [--known <話者の声紋の JSON>]
 //
 // 音声（形式は問わない。中で 16kHz モノラルに変換する）を FluidAudio にかけ、
 // 「いつ・誰が話したか」と話者ごとの声紋（埋め込みベクトル）を JSON に書く。
@@ -38,16 +38,25 @@ var positional: [String] = []
 /// 平均のコサイン類似度がこれ以上のまとまりどうしは同じ人とみなす。
 /// 実際の収録では、同じ人で 0.8〜0.98、別の人で 0.1〜0.45 ほどだった。
 var mergeSimilarity: Float = 0.55
+/// 収録中に聞き分け直すとき、すでに分かっている話者（名前 → 声紋）。
+/// 聞き分けを毎回やり直すと、結果が少し変わっただけで別々だった人が 1 人に混ざってしまう。
+/// そこで、まずこの声紋に近い区間をその人に割り当て、残りだけを新しい話者として分ける。
+var knownSpeakers: [String: [Float]] = [:]
 var rest = CommandLine.arguments.dropFirst()
 while let argument = rest.popFirst() {
     if argument == "--similarity", let value = rest.popFirst().flatMap(Float.init) {
         mergeSimilarity = value
+    } else if argument == "--known", let path = rest.popFirst() {
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let decoded = try? JSONDecoder().decode([String: [Float]].self, from: data) {
+            knownSpeakers = decoded
+        }
     } else {
         positional.append(argument)
     }
 }
 guard positional.count == 2 else {
-    fail("usage: shotter-diarize <audio> <output.json> [--similarity <0-1>]")
+    fail("usage: shotter-diarize <audio> <output.json> [--similarity <0-1>] [--known <speakers.json>]")
 }
 let inputURL = URL(fileURLWithPath: positional[0])
 let outputURL = URL(fileURLWithPath: positional[1])
@@ -121,7 +130,7 @@ func cluster(_ observations: inout [Observation]) -> [[Float]] {
 
 /// 話している区間を 0.25 秒ずつに分け、そこにかかる声紋の区間の多数決で話者を決める。
 /// 短い区間ほどその時刻の話者を正しく表しているので、重みを大きくする。
-func label(segments: [TimedSpeakerSegment], observations: [Observation]) -> [Output.Segment] {
+func label(segments: [TimedSpeakerSegment], observations: [Observation], names: [String]) -> [Output.Segment] {
     let step = 0.25
     var result: [Output.Segment] = []
     for segment in segments {
@@ -139,14 +148,14 @@ func label(segments: [TimedSpeakerSegment], observations: [Observation]) -> [Out
             if current == nil {
                 current = (winner, time)
             } else if current!.cluster != winner {
-                result.append(.init(speaker: "S\(current!.cluster + 1)", start: current!.start, end: time))
+                result.append(.init(speaker: names[current!.cluster], start: current!.start, end: time))
                 current = (winner, time)
             }
             last = winner
             time += step
         }
         if let current {
-            result.append(.init(speaker: "S\(current.cluster + 1)", start: current.start, end: end))
+            result.append(.init(speaker: names[current.cluster], start: current.start, end: end))
         }
     }
     // 隣り合う同じ話者はつなぎ、0.5 秒未満で前後と同じ話者に挟まれた切り替わりは、ならす。
@@ -195,12 +204,35 @@ do {
             speakers: result.speakerDatabase ?? [:]
         )
     } else {
-        let centroids = cluster(&observations)
-        let segments = label(segments: result.segments, observations: observations)
+        // 1. 分かっている話者の声紋に近い区間は、その人にする。
+        let knownLabels = knownSpeakers.keys.sorted()
+        let knownCentroids = knownLabels.map { normalized(knownSpeakers[$0]!) }
+        var unassigned: [Int] = []
+        for index in observations.indices {
+            let scores = knownCentroids.map { dot($0, observations[index].embedding) }
+            if let best = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[best] >= mergeSimilarity {
+                observations[index].cluster = best
+            } else {
+                unassigned.append(index)
+            }
+        }
+        // 2. 残りは、これまでどおりまとめて、新しい話者（N1, N2…）にする。
+        var remaining = unassigned.map { observations[$0] }
+        let newCentroids = remaining.isEmpty ? [] : cluster(&remaining)
+        for (position, index) in unassigned.enumerated() {
+            observations[index].cluster = knownLabels.count + remaining[position].cluster
+        }
+        let names = knownLabels + newCentroids.indices.map { "N\($0 + 1)" }
+
+        let segments = label(segments: result.segments, observations: observations, names: names)
         let used = Set(segments.map(\.speaker))
+        var sums: [Int: [Float]] = [:]
+        for observation in observations {
+            sums[observation.cluster] = zip(sums[observation.cluster] ?? [Float](repeating: 0, count: observation.embedding.count), observation.embedding).map(+)
+        }
         var speakers: [String: [Float]] = [:]
-        for (index, centroid) in centroids.enumerated() where used.contains("S\(index + 1)") {
-            speakers["S\(index + 1)"] = centroid
+        for (index, name) in names.enumerated() where used.contains(name) {
+            if let sum = sums[index] { speakers[name] = normalized(sum) }
         }
         output = Output(segments: segments, speakers: speakers)
     }

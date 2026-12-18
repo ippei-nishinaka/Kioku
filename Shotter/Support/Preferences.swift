@@ -24,6 +24,8 @@ enum Preferences {
         static let closesEditorOnCopyOrSave = "closesEditorOnCopyOrSave"
         static let recordingHotKey = "screenRecordingHotKey"
         static let overlayHotKey = "screenOverlayHotKey"
+        static let consultationHotKey = "consultationHotKey"
+        static let liveTranscription = "liveTranscription"
         static let overlayColor = "screenOverlayColor"
         static let overlayLineWidth = "screenOverlayLineWidth"
         static let overlayDefaultTool = "screenOverlayDefaultTool"
@@ -46,6 +48,9 @@ enum Preferences {
         static let summarizesTranscript = "summarizesTranscript"
         static let separatesSpeakers = "separatesSpeakers"
         static let ownSpeakerName = "ownSpeakerName"
+        static let copilotURL = "copilotURL"
+        static let consultationPreamble = "consultationPreamble"
+        static let copilotModel = "copilotModel"
     }
 
     private static var defaults: UserDefaults { .standard }
@@ -177,6 +182,18 @@ enum Preferences {
     static var overlayHotKey: KeyCombo? {
         get { combo(forKey: Key.overlayHotKey, default: .defaultScreenOverlay) }
         set { setCombo(newValue, forKey: Key.overlayHotKey) }
+    }
+
+    /// 収録中に、会議について Copilot に相談するウィンドウを開くグローバルホットキー。
+    static var consultationHotKey: KeyCombo? {
+        get { combo(forKey: Key.consultationHotKey, default: .defaultConsultation) }
+        set { setCombo(newValue, forKey: Key.consultationHotKey) }
+    }
+
+    /// 収録中に、その場で文字起こしをするか（既定は ON。相談で「ここまでの発言」を使うため）。
+    static var liveTranscription: Bool {
+        get { defaults.object(forKey: Key.liveTranscription) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.liveTranscription) }
     }
 
     /// 画面への描き込みで使う線の色（既定は赤）。
@@ -377,6 +394,40 @@ enum Preferences {
             return name.isEmpty ? "自分" : name
         }
         set { defaults.set(newValue, forKey: Key.ownSpeakerName) }
+    }
+
+    static let defaultCopilotURL = "https://m365.cloud.microsoft/chat"
+
+    /// 会議について相談するときに開く Copilot の URL。
+    static var copilotURL: String {
+        get {
+            let value = defaults.string(forKey: Key.copilotURL)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return value.isEmpty ? defaultCopilotURL : value
+        }
+        set { defaults.set(newValue, forKey: Key.copilotURL) }
+    }
+
+    static let defaultCopilotModel = "Sonnet"
+
+    /// Copilot の画面で選んでおくモデルの名前（一部でよい）。空なら変えない。
+    /// 選べなかったときは、Copilot のいまの選択のまま入力する。
+    static var copilotModel: String {
+        get { defaults.string(forKey: Key.copilotModel) ?? defaultCopilotModel }
+        set { defaults.set(newValue, forKey: Key.copilotModel) }
+    }
+
+    /// 開く Copilot の URL（設定が URL として読めなければ既定）。
+    static var copilotWebURL: URL {
+        URL(string: copilotURL) ?? URL(string: defaultCopilotURL)!
+    }
+
+    /// 相談の文章の先頭に付ける前置き。
+    static var consultationPreamble: String {
+        get {
+            let value = defaults.string(forKey: Key.consultationPreamble)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return value.isEmpty ? ConsultationPrompt.defaultPreamble : value
+        }
+        set { defaults.set(newValue, forKey: Key.consultationPreamble) }
     }
 
     static var jpegQuality: CGFloat {

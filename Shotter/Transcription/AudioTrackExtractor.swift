@@ -98,7 +98,8 @@ enum AudioTrackExtractor {
         }.value
     }
 
-    private static func header(dataSize: UInt32) -> Data {
+    /// 16bit モノラル PCM の WAV ヘッダ（44 バイト）。
+    static func header(dataSize: UInt32, sampleRate: Double = AudioTrackExtractor.sampleRate) -> Data {
         var data = Data()
         func append<T: FixedWidthInteger>(_ value: T) {
             withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
