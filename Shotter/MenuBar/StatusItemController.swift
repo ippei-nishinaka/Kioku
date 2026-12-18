@@ -18,7 +18,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         configureButton()
         menu = makeMenu()
         statusItem.menu = menu
-        observeRecording()
+        observeStatusState()
     }
 
     // MARK: - Setup
@@ -54,7 +54,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private lazy var startNowItem = NSMenuItem(title: "今すぐ開始", action: #selector(startScheduledNow), keyEquivalent: "")
     private lazy var cancelScheduleItem = NSMenuItem(title: "予約を取り消す…", action: #selector(cancelSchedule), keyEquivalent: "")
 
-    private func observeRecording() {
+    /// 画面への描き込み中に出すメニュー。画面上にツールバーを置かない代わり、メニューバーから状態確認と操作ができる。
+    private let overlayActiveMenu = NSMenu()
+    private var overlayToolItems: [OverlayTool: NSMenuItem] = [:]
+    private lazy var overlayClickThroughItem = NSMenuItem(title: "", action: #selector(toggleOverlayClickThrough), keyEquivalent: "")
+    private lazy var overlayClearItem = NSMenuItem(title: "すべて消去（C）", action: #selector(clearOverlay), keyEquivalent: "")
+    private lazy var overlaySettingsItem = NSMenuItem(title: "描き込みの設定…", action: #selector(openOverlaySettings), keyEquivalent: "")
+    private lazy var overlayStopItem = NSMenuItem(title: "描き込みを終了（Esc）", action: #selector(stopOverlay), keyEquivalent: "")
+
+    private func observeStatusState() {
         for item in [recordingTitleItem, recordingElapsedItem, recordingStopTimeItem, scheduledTitleItem, scheduledRemainingItem] {
             item.isEnabled = false
         }
@@ -70,14 +78,47 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         scheduledMenu.autoenablesItems = false
         scheduledMenu.items = [scheduledTitleItem, scheduledRemainingItem, .separator(), startNowItem, cancelScheduleItem]
 
-        // 経過時間・残り時間・予約時刻など、どれが変わっても描き直す（変わった直後の値を読む）。
+        overlayActiveMenu.autoenablesItems = false
+        overlayActiveMenu.delegate = self
+        var activeOverlayItems: [NSMenuItem] = []
+        for tool in OverlayTool.allCases {
+            let item = NSMenuItem(
+                title: "\(tool.title)（\(tool.numberKey)）",
+                action: #selector(selectOverlayToolFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = tool.rawValue
+            item.image = NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: nil)
+            overlayToolItems[tool] = item
+            activeOverlayItems.append(item)
+        }
+        for item in [overlayClickThroughItem, overlayClearItem, overlaySettingsItem, overlayStopItem] {
+            item.target = self
+        }
+        activeOverlayItems.append(contentsOf: [
+            .separator(),
+            overlayClickThroughItem,
+            overlayClearItem,
+            .separator(),
+            overlaySettingsItem,
+            overlayStopItem,
+        ])
+        overlayActiveMenu.items = activeOverlayItems
+
+        // 経過時間・残り時間・予約時刻・描き込み状態など、どれが変わっても描き直す。
         RecordingCoordinator.shared.objectWillChange
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateForRecording() }
+            .sink { [weak self] _ in self?.updateStatusItem() }
+            .store(in: &cancellables)
+
+        OverlayCoordinator.shared.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateStatusItem() }
             .store(in: &cancellables)
     }
 
-    private func updateForRecording() {
+    private func updateStatusItem() {
         guard let button = statusItem.button else { return }
         let coordinator = RecordingCoordinator.shared
         let appName = coordinator.targetAppName ?? "ウィンドウ"
@@ -129,6 +170,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             scheduledRemainingItem.title = "開始まで " + VideoDurationBadge.format(coordinator.remainingUntilStart)
 
         default:
+            let overlay = OverlayCoordinator.shared
+            if overlay.isActive {
+                statusItem.length = NSStatusItem.variableLength
+                statusItem.menu = overlayActiveMenu
+
+                let symbol = overlay.isClickThrough ? "hand.point.up.left.fill" : "pencil.tip.crop.circle.fill"
+                let tint: NSColor = overlay.isClickThrough ? .systemOrange : .controlAccentColor
+                let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "画面に描き込み中")
+                button.image = image?.withSymbolConfiguration(.init(paletteColors: [tint]))
+                button.imagePosition = .imageLeading
+                button.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+                button.title = overlay.isClickThrough ? " 一時停止" : " \(overlay.currentTool.title)"
+                button.toolTip = "画面への描き込み中（クリックでツール切り替え・再開・終了）"
+                refreshOverlayActiveMenu()
+                return
+            }
+
             guard statusItem.menu !== menu else { return }
             statusItem.length = NSStatusItem.squareLength
             button.title = ""
@@ -169,6 +227,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     /// 「文字起こし」のサブメニュー。メニューを開くたびに作り直す。
     private let transcriptsMenu = NSMenu()
+    private var overlayMenuItem: NSMenuItem?
 
     /// ホットキーで呼べる項目。メニューを開くたびに、今のショートカットを書き直す。
     private var hotKeyItems: [(item: NSMenuItem, action: HotKeyAction, detail: String?)] = []
@@ -216,6 +275,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         hotKeyItems.append((
             record, .screenRecording,
             "選んだウィンドウを動画で収録します。もう一度ショートカットを押すか、メニューバーの「● 収録中」から止められます"
+        ))
+
+        let overlay = NSMenuItem(
+            title: "画面に描き込む",
+            action: #selector(toggleScreenOverlay),
+            keyEquivalent: ""
+        )
+        overlay.target = self
+        menu.addItem(overlay)
+        overlayMenuItem = overlay
+        hotKeyItems.append((
+            overlay, .screenOverlay,
+            "フリーハンド(1)・四角(2)・直線(3)を画面へ直接描き込みます。Space で一時停止、もう一度ショートカットで再開、Esc で終了"
         ))
 
         menu.addItem(.separator())
@@ -275,9 +347,33 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     /// 設定でホットキーを変えたあとも正しく出るよう、開く直前に書き直す。
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === overlayActiveMenu {
+            refreshOverlayActiveMenu()
+            return
+        }
         guard menu === self.menu else { return }
+        overlayMenuItem?.title = OverlayCoordinator.shared.isActive
+            ? "画面への描き込みを終了"
+            : "画面に描き込む"
         refreshShortcuts()
         rebuildTranscriptsMenu()
+    }
+
+    private func refreshOverlayActiveMenu() {
+        let overlay = OverlayCoordinator.shared
+        for (tool, item) in overlayToolItems {
+            item.state = (!overlay.isClickThrough && overlay.currentTool == tool) ? .on : .off
+        }
+        if overlay.isClickThrough {
+            overlayClickThroughItem.title = "描き込みを再開（\(overlay.hotKeyDisplayString)）"
+            overlayClickThroughItem.image = NSImage(systemSymbolName: "pencil.tip", accessibilityDescription: nil)
+            overlayStopItem.title = "描き込みを終了"
+        } else {
+            overlayClickThroughItem.title = "一時停止して画面を操作（Space）"
+            overlayClickThroughItem.image = NSImage(systemSymbolName: "hand.point.up.left", accessibilityDescription: nil)
+            overlayStopItem.title = "描き込みを終了（Esc）"
+        }
+        overlayClearItem.isEnabled = !(overlay.store?.isEmpty ?? true)
     }
 
     /// 登録できているホットキーを、項目の右側（出せないキーはツールチップ）に出す。
@@ -372,6 +468,38 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func recordWindow() {
         RecordingCoordinator.shared.start()
+    }
+
+    @objc private func toggleScreenOverlay() {
+        if OverlayCoordinator.shared.isActive {
+            OverlayCoordinator.shared.dismiss()
+        } else {
+            OverlayCoordinator.shared.activateOrResume()
+        }
+    }
+
+    @objc private func selectOverlayToolFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let tool = OverlayTool(rawValue: raw)
+        else { return }
+        OverlayCoordinator.shared.selectTool(tool)
+    }
+
+    @objc private func toggleOverlayClickThrough() {
+        let overlay = OverlayCoordinator.shared
+        overlay.setClickThrough(!overlay.isClickThrough)
+    }
+
+    @objc private func clearOverlay() {
+        OverlayCoordinator.shared.clearAll()
+    }
+
+    @objc private func openOverlaySettings() {
+        SettingsWindowController.show(pane: .overlay)
+    }
+
+    @objc private func stopOverlay() {
+        OverlayCoordinator.shared.dismiss()
     }
 
     @objc private func openPreferences() {

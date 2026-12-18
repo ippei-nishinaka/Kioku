@@ -32,6 +32,12 @@ struct KeyCombo: Equatable {
         modifiers: UInt32(controlKey | shiftKey)
     )
 
+    /// 画面への描き込みの既定値: ⌃⇧D（Draw の D）。
+    static let defaultScreenOverlay = KeyCombo(
+        keyCode: UInt32(kVK_ANSI_D),
+        modifiers: UInt32(controlKey | shiftKey)
+    )
+
     // MARK: - NSEvent との相互変換
 
     init(keyCode: UInt32, modifiers: UInt32) {

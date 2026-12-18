@@ -37,6 +37,32 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    @Published var overlayHotKey: KeyCombo? {
+        didSet {
+            guard overlayHotKey != oldValue else { return }
+            Preferences.overlayHotKey = overlayHotKey
+            overlayHotKeyFailed = !CaptureCoordinator.shared.applyHotKey(overlayHotKey, for: .screenOverlay)
+        }
+    }
+
+    @Published var overlayColor: NSColor {
+        didSet {
+            Preferences.overlayColor = overlayColor
+            OverlayCoordinator.shared.applyStylePreferences()
+        }
+    }
+
+    @Published var overlayLineWidth: CGFloat {
+        didSet {
+            Preferences.overlayLineWidth = overlayLineWidth
+            OverlayCoordinator.shared.applyStylePreferences()
+        }
+    }
+
+    @Published var overlayDefaultTool: OverlayTool {
+        didSet { Preferences.overlayDefaultTool = overlayDefaultTool }
+    }
+
     @Published var afterCaptureAction: AfterCaptureAction {
         didSet { Preferences.afterCaptureAction = afterCaptureAction }
     }
@@ -236,6 +262,7 @@ final class SettingsModel: ObservableObject {
     @Published var windowHotKeyFailed = false
     @Published var textHotKeyFailed = false
     @Published var recordingHotKeyFailed = false
+    @Published var overlayHotKeyFailed = false
 
     @Published var launchAtLogin: Bool {
         didSet {
@@ -260,6 +287,10 @@ final class SettingsModel: ObservableObject {
         windowHotKey = Preferences.windowHotKey
         textHotKey = Preferences.textRecognitionHotKey
         recordingHotKey = Preferences.recordingHotKey
+        overlayHotKey = Preferences.overlayHotKey
+        overlayColor = Preferences.overlayColor
+        overlayLineWidth = Preferences.overlayLineWidth
+        overlayDefaultTool = Preferences.overlayDefaultTool
         afterCaptureAction = Preferences.afterCaptureAction
         addsShadowByDefault = Preferences.addsShadowByDefault
         roundsCornersByDefault = Preferences.roundsCornersByDefault
@@ -299,6 +330,10 @@ final class SettingsModel: ObservableObject {
         windowHotKey = .defaultWindowCapture
         textHotKey = .defaultTextRecognition
         recordingHotKey = .defaultScreenRecording
+        overlayHotKey = .defaultScreenOverlay
+        overlayColor = .systemRed
+        overlayLineWidth = 5
+        overlayDefaultTool = .freehand
         afterCaptureAction = .thumbnail
         addsShadowByDefault = false
         roundsCornersByDefault = false
@@ -351,7 +386,7 @@ struct HotKeyRecorder: NSViewRepresentable {
 
 /// 設定のページ。左のサイドバーで切り替える。
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, capture, recording, meeting, history
+    case general, capture, overlay, recording, meeting, history
 
     var id: String { rawValue }
 
@@ -359,6 +394,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general:   return "一般"
         case .capture:   return "撮影"
+        case .overlay:   return "描き込み"
         case .recording: return "収録"
         case .meeting:   return "会議と文字起こし"
         case .history:   return "履歴と保存先"
@@ -369,6 +405,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general:   return "gearshape.fill"
         case .capture:   return "camera.viewfinder"
+        case .overlay:   return "pencil.tip"
         case .recording: return "record.circle"
         case .meeting:   return "person.2.wave.2.fill"
         case .history:   return "clock.arrow.circlepath"
@@ -379,6 +416,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general:   return .gray
         case .capture:   return .blue
+        case .overlay:   return .green
         case .recording: return .red
         case .meeting:   return .purple
         case .history:   return .orange
@@ -457,6 +495,7 @@ struct SettingsView: View {
                 switch pane {
                 case .general:   generalPage
                 case .capture:   capturePage
+                case .overlay:   overlayPage
                 case .recording: recordingPage
                 case .meeting:   meetingPage
                 case .history:   historyPage
@@ -493,6 +532,7 @@ struct SettingsView: View {
                 hotKeyRow(title: HotKeyAction.windowCapture.title, combo: $model.windowHotKey, failed: model.windowHotKeyFailed)
                 hotKeyRow(title: HotKeyAction.textRecognition.title, combo: $model.textHotKey, failed: model.textHotKeyFailed)
                 hotKeyRow(title: HotKeyAction.screenRecording.title, combo: $model.recordingHotKey, failed: model.recordingHotKeyFailed)
+                hotKeyRow(title: HotKeyAction.screenOverlay.title, combo: $model.overlayHotKey, failed: model.overlayHotKeyFailed)
             } header: {
                 Text("グローバルホットキー")
             } footer: {
@@ -541,6 +581,87 @@ struct SettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var overlayPage: some View {
+        Form {
+            Section {
+                HStack {
+                    Text("線の色")
+                    Spacer()
+                    HStack(spacing: 6) {
+                        ForEach(Array(EditorToolbarView.presetColors.enumerated()), id: \.offset) { _, color in
+                            ColorSwatch(
+                                color: color,
+                                isSelected: model.overlayColor.isVisuallyEqual(to: color),
+                                action: { model.overlayColor = color }
+                            )
+                        }
+                        ColorPicker(
+                            "色",
+                            selection: Binding(
+                                get: { Color(nsColor: model.overlayColor) },
+                                set: { model.overlayColor = NSColor($0) }
+                            ),
+                            supportsOpacity: false
+                        )
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Text("線の太さ")
+                    Spacer()
+                    Capsule()
+                        .fill(Color(nsColor: model.overlayColor))
+                        .frame(width: 44, height: model.overlayLineWidth)
+                        .frame(height: 18)
+                    Slider(value: $model.overlayLineWidth, in: 2...16, step: 1)
+                        .frame(width: 140)
+                    Text("\(Int(model.overlayLineWidth)) pt")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                }
+
+                Picker("最初のツール", selection: $model.overlayDefaultTool) {
+                    ForEach(OverlayTool.allCases) { tool in
+                        Text("\(tool.title)（\(tool.shortcutLabel)）").tag(tool)
+                    }
+                }
+            } header: {
+                Text("見た目と初期ツール")
+            } footer: {
+                footnote("プレゼン中に邪魔にならないよう画面上にツールバーは出さず、ここで決めた色と太さで統一します。")
+            }
+
+            Section {
+                hotKeyRow(
+                    title: "起動・再開",
+                    combo: $model.overlayHotKey,
+                    failed: model.overlayHotKeyFailed
+                )
+                shortcutGuideRow("フリーハンド / 四角 / 直線", keys: "1 / 2 / 3（または D / O / L）")
+                shortcutGuideRow("一時停止（図を残して下の画面を操作）", keys: "Space（または P）")
+                shortcutGuideRow("すべて消去 / 1つ戻す", keys: "C または Delete / ⌘Z")
+                shortcutGuideRow("終了（図を消して閉じる）", keys: "描き込み中に Esc")
+            } header: {
+                Text("キーボード操作")
+            } footer: {
+                footnote("Zoom などで描いた図を相手に見せるには、ウィンドウ単体ではなく「画面全体」または「詳細 > 画面の部分」で共有してください（macOS の仕様上、ウィンドウ単体の共有には別アプリのオーバーレイが写りません）。")
+            }
+        }
+    }
+
+    private func shortcutGuideRow(_ label: String, keys: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(keys)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
         }
     }
 

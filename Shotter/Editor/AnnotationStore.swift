@@ -22,13 +22,18 @@ final class AnnotationStore: ObservableObject {
         }
     }
 
+    /// false にすると、線の太さなどを変えても静止画エディタ用の設定（Preferences）を上書きしない。
+    var persistsStylePreferences = true
+
     @Published var color: NSColor = .systemRed {
         didSet { applyStyleToSelection(recordUndo: true) }
     }
 
     @Published var lineWidth: CGFloat = Preferences.lineWidth {
         didSet {
-            Preferences.lineWidth = lineWidth
+            if persistsStylePreferences {
+                Preferences.lineWidth = lineWidth
+            }
             applyStyleToSelection(recordUndo: false)
         }
     }
@@ -266,9 +271,15 @@ final class AnnotationStore: ObservableObject {
     let historyURL: URL?
     private var autosaveWorkItem: DispatchWorkItem?
 
-    init(image: CGImage, pointSize: CGSize, historyURL: URL? = nil, document: AnnotationDocument? = nil) {
+    init(
+        image: CGImage,
+        pointSize: CGSize,
+        imageSize: CGSize? = nil,
+        historyURL: URL? = nil,
+        document: AnnotationDocument? = nil
+    ) {
         self.sourceImage = image
-        self.imageSize = CGSize(width: image.width, height: image.height)
+        self.imageSize = imageSize ?? CGSize(width: image.width, height: image.height)
         self.pointSize = pointSize
         self.historyURL = historyURL
 

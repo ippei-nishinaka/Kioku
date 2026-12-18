@@ -7,7 +7,13 @@ enum HUDPresenter {
 
     private static var panels: [NSPanel] = []
 
-    static func show(_ message: String, symbolName: String? = nil, duration: TimeInterval = 1.4) {
+    static func show(
+        _ message: String,
+        symbolName: String? = nil,
+        duration: TimeInterval = 1.4,
+        hiddenFromCapture: Bool = false,
+        level: NSWindow.Level = .statusBar
+    ) {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let screen else { return }
 
@@ -32,7 +38,10 @@ enum HUDPresenter {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = .statusBar
+        panel.level = level
+        if hiddenFromCapture {
+            panel.sharingType = .none
+        }
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]

@@ -23,6 +23,10 @@ enum Preferences {
         static let pixelateIntensity = "annotationPixelateIntensity"
         static let closesEditorOnCopyOrSave = "closesEditorOnCopyOrSave"
         static let recordingHotKey = "screenRecordingHotKey"
+        static let overlayHotKey = "screenOverlayHotKey"
+        static let overlayColor = "screenOverlayColor"
+        static let overlayLineWidth = "screenOverlayLineWidth"
+        static let overlayDefaultTool = "screenOverlayDefaultTool"
         static let recordingQuality = "recordingQuality"
         static let recordsSystemAudio = "recordsSystemAudio"
         static let systemAudioScope = "systemAudioScope"
@@ -166,6 +170,43 @@ enum Preferences {
     static var recordingHotKey: KeyCombo? {
         get { combo(forKey: Key.recordingHotKey, default: .defaultScreenRecording) }
         set { setCombo(newValue, forKey: Key.recordingHotKey) }
+    }
+
+    /// 画面への描き込みオーバーレイを起動・再開するグローバルホットキー。
+    static var overlayHotKey: KeyCombo? {
+        get { combo(forKey: Key.overlayHotKey, default: .defaultScreenOverlay) }
+        set { setCombo(newValue, forKey: Key.overlayHotKey) }
+    }
+
+    /// 画面への描き込みで使う線の色（既定は赤）。
+    static var overlayColor: NSColor {
+        get {
+            guard let data = defaults.data(forKey: Key.overlayColor),
+                  let decoded = try? JSONDecoder().decode(CodableColor.self, from: data)
+            else { return .systemRed }
+            return decoded.nsColor
+        }
+        set {
+            let data = try? JSONEncoder().encode(CodableColor(newValue))
+            defaults.set(data, forKey: Key.overlayColor)
+        }
+    }
+
+    /// 画面への描き込みで使う線の太さ（ポイント単位、既定は 5pt）。
+    static var overlayLineWidth: CGFloat {
+        get { CGFloat(defaults.object(forKey: Key.overlayLineWidth) as? Double ?? 5) }
+        set { defaults.set(Double(newValue), forKey: Key.overlayLineWidth) }
+    }
+
+    /// 画面への描き込みを開始したときに最初に選ばれるツール（既定はフリーハンド）。
+    static var overlayDefaultTool: OverlayTool {
+        get {
+            guard let raw = defaults.string(forKey: Key.overlayDefaultTool),
+                  let tool = OverlayTool(rawValue: raw)
+            else { return .freehand }
+            return tool
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.overlayDefaultTool) }
     }
 
     /// 「割り当てなし」を覚えておくための値。未設定（＝既定のキーを使う）と区別する。
