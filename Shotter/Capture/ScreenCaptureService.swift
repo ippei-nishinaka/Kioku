@@ -49,7 +49,8 @@ final class ScreenCaptureService {
     }
 
     /// 接続中の全ディスプレイを撮影する。
-    func captureAllDisplays() async throws -> [DisplaySnapshot] {
+    /// - Parameter keepingOwnWindowID: Shotter 自身のウィンドウのうち、除外せずに写し込むもの（画面描き込みのキャンバスなど）。
+    func captureAllDisplays(keepingOwnWindowID: CGWindowID? = nil) async throws -> [DisplaySnapshot] {
         guard hasScreenRecordingPermission else {
             throw ScreenCaptureError.permissionDenied
         }
@@ -67,7 +68,9 @@ final class ScreenCaptureService {
         // Shotter 自身のウィンドウ（前回のサムネイルや HUD が消え切っていない場合など）は、
         // 写り込むと紛らわしいので撮影対象から常に除外する。
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownPID }
+        let ownWindows = content.windows.filter {
+            $0.owningApplication?.processID == ownPID && $0.windowID != keepingOwnWindowID
+        }
 
         var snapshots: [DisplaySnapshot] = []
         for screen in NSScreen.screens {

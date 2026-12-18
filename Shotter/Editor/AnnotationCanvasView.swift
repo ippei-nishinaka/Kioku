@@ -21,6 +21,10 @@ final class AnnotationCanvasView: NSView {
     /// 動画エディタで、下に敷いた動画プレイヤーの上に注釈だけを重ねるのに使う。
     var drawsSourceImage = true
 
+    /// false にすると余白の背景も塗らず、注釈以外の領域をすべて透明のままにする。
+    /// 画面への描き込みオーバーレイで、下のアプリの画面をそのまま透かすのに使う。
+    var drawsSurroundingBackground = true
+
     /// 画像を表示する矩形が変わったとき。下に敷いたプレイヤーの位置合わせに使う。
     var onImageRectChange: ((CGRect) -> Void)?
 
@@ -43,7 +47,14 @@ final class AnnotationCanvasView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     /// 影がはみ出しても切れないよう、キャンバスの周りに余裕を持たせる。
-    private let canvasInset: CGFloat = 30
+    /// 画面全体に重ねるオーバーレイでは 0 にする。
+    var canvasInset: CGFloat = 30 {
+        didSet {
+            guard canvasInset != oldValue else { return }
+            recomputeLayout()
+            needsDisplay = true
+        }
+    }
 
     /// ドラッグ中の未確定の注釈。マウスアップで store へ確定させる。
     private var draft: (any DragCreatableAnnotation)?
@@ -122,18 +133,21 @@ final class AnnotationCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
 
-        NSColor.underPageBackgroundColor.setFill()
         guard drawsSourceImage else {
-            // 画像の範囲だけ抜いて塗り、下のプレイヤーが見えるようにする。
-            let path = NSBezierPath(rect: bounds)
-            path.append(NSBezierPath(rect: imageRect))
-            path.windingRule = .evenOdd
-            path.fill()
+            if drawsSurroundingBackground {
+                // 画像の範囲だけ抜いて塗り、下のプレイヤーが見えるようにする。
+                NSColor.underPageBackgroundColor.setFill()
+                let path = NSBezierPath(rect: bounds)
+                path.append(NSBezierPath(rect: imageRect))
+                path.windingRule = .evenOdd
+                path.fill()
+            }
             guard let store, !imageRect.isEmpty else { return }
             drawAnnotationLayer(store, in: context)
             drawSelectionOverlay(store)
             return
         }
+        NSColor.underPageBackgroundColor.setFill()
         bounds.fill()
 
         guard let store, !imageRect.isEmpty else { return }

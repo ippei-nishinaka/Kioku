@@ -34,6 +34,9 @@ final class CaptureCoordinator {
         if !applyHotKey(Preferences.recordingHotKey, for: .screenRecording) {
             failed.append(.screenRecording)
         }
+        if !applyHotKey(Preferences.overlayHotKey, for: .screenOverlay) {
+            failed.append(.screenOverlay)
+        }
         return failed
     }
 
@@ -52,6 +55,7 @@ final class CaptureCoordinator {
             case .windowCapture:   CaptureCoordinator.shared.startWindowCapture()
             case .textRecognition: CaptureCoordinator.shared.startTextRecognitionCapture()
             case .screenRecording: RecordingCoordinator.shared.toggle()
+            case .screenOverlay:   OverlayCoordinator.shared.activateOrResume()
             }
         }
     }
@@ -104,7 +108,12 @@ final class CaptureCoordinator {
     private func runCaptureFlow(mode: CaptureMode, purpose: CapturePurpose) async {
         let snapshots: [DisplaySnapshot]
         do {
-            snapshots = try await captureService.captureAllDisplays()
+            // 画面への描き込み中にスクリーンショットを撮るときは描いた図も写し、
+            // 文字認識（OCR）のときは描いた矢印などが誤認識されないよう外す。
+            let keptWindowID: CGWindowID? = purpose == .screenshot
+                ? OverlayCoordinator.shared.canvasWindowID
+                : nil
+            snapshots = try await captureService.captureAllDisplays(keepingOwnWindowID: keptWindowID)
         } catch {
             AlertPresenter.showError(error)
             return

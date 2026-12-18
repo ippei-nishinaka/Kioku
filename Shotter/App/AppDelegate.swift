@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 + "  ウィンドウ: \(Preferences.windowHotKey?.displayString ?? "なし")"
                 + "  文字認識: \(Preferences.textRecognitionHotKey?.displayString ?? "なし")"
                 + "  収録: \(Preferences.recordingHotKey?.displayString ?? "なし")"
+                + "  描き込み: \(Preferences.overlayHotKey?.displayString ?? "なし")"
                 + (failedHotKeys.isEmpty ? " → すべて成功" : " → 失敗: \(failedHotKeys.map(\.title))")
         )
         #endif
@@ -101,6 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--debug-meetings") {
             DebugSupport.dumpMeetingsAndQuit()
+            return
+        }
+        if CommandLine.arguments.contains("--debug-overlay") {
+            DebugSupport.checkOverlayAndQuit()
             return
         }
         if CommandLine.arguments.contains("--debug-ocr") {

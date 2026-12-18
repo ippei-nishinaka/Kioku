@@ -64,8 +64,8 @@ struct EditorToolbarView: View {
 
     private var isVideo: Bool { trailingActions != nil }
 
-    /// プリセットの色。右端のカラーピッカーで任意の色も選べる。
-    private static let presetColors: [NSColor] = [
+    /// プリセットの色。設定画面の描き込み色選択でも共有する。
+    static let presetColors: [NSColor] = [
         .systemRed, .systemOrange, .systemYellow, .systemGreen,
         .systemBlue, .systemPurple, .black, .white,
     ]
@@ -450,7 +450,7 @@ private struct ToolButton: View {
     }
 }
 
-private struct ColorSwatch: View {
+struct ColorSwatch: View {
 
     let color: NSColor
     let isSelected: Bool
