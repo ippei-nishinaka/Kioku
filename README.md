@@ -4,7 +4,7 @@ macOS 用のメニューバー常駐型スクリーンショット注釈アプ�
 撮影 → 注釈 → コピー／保存 までを、キーボードから手を離さずに完結できます。
 
 アプリ本体は外部パッケージに依存せず、Apple の標準フレームワークだけで書かれています
-（SwiftUI / AppKit / ScreenCaptureKit / Core Graphics / Core Image / Vision / Speech / Carbon）。
+（SwiftUI / AppKit / ScreenCaptureKit / Core Graphics / Core Image / Vision / Speech / FoundationModels / Carbon）。
 唯一の例外が話者分離で、Apple に API がないため [FluidAudio](https://github.com/FluidInference/FluidAudio)
 （Apache 2.0）を使う補助ツールを別プロセスとして同梱しています（後述）。
 
@@ -42,8 +42,9 @@ macOS 用のメニューバー常駐型スクリーンショット注釈アプ�
   聞きながら名前の変更・同じ人どうしの統合・削除ができます（名前の変更は過去の文字起こしにも反映）。
   文字起こしのウィンドウでは、発言を検索（⌘F、合った語に色を付ける）したり、話者で絞り込んだり
   （何人でも選べる。発言の右クリック「この人の発言だけ表示」でも）できます。
-  発言の時刻をクリックすると動画エディタでその位置を開き、テキスト / Markdown / 字幕（.srt）に書き出せます。
-  どちらも Mac の中だけで処理し、音声や声紋を外へ送りません
+  文字起こしのあとには重要事項と TODO からなるサマリーも自動で作成し、発言一覧の上で開閉して確認できます（macOS 26 以降・Apple Intelligence）。
+  発言の時刻をクリックすると動画エディタでその位置を開き、テキスト / Markdown / 字幕（.srt）に書き出せます（コピーとテキスト / Markdown の書き出しにはサマリーも含まれます）。
+  どれも Mac の中だけで処理し、音声や声紋、文字起こしの内容を外へ送りません
 - **12 種類の注釈ツール** — 矢印 / 四角（枠・塗り）/ 円 / 線 / フリーハンド / ハイライト /
   テキスト / モザイク・ぼかし / 強調 / ナンバリング、そして描いたものを編集する編集ツール
 - **撮影後のサムネイル** — クリップボードに入れつつ画面隅に 10 秒表示。クリックで注釈エディタへ
@@ -151,7 +152,8 @@ export SHOTTER_NOTARY_PROFILE="shotter"   # xcrun notarytool store-credentials �
 | `--debug-save-directory <フォルダ>` | 作業フォルダを保存先にして、保存・履歴表示・移動を確かめる（設定は元に戻す） |
 | `--debug-recording-statusbar <path>` | 収録中のメニューバーの表示を書き出し、メニュー項目を出力する（`--debug-scheduled` で予約中の表示） |
 | `--debug-scheduled-record <作業フォルダ>` | テスト用ウィンドウで、予約→自動開始→自動終了・取り消し・今すぐ開始を確かめる |
-| `--debug-transcribe <動画>` | 文字起こし・話者分離を通しで行い、話者と発言を出力する |
+| `--debug-transcribe <動画>` | 文字起こし・話者分離・サマリー作成を通しで行い、結果を出力する |
+| `--debug-summarize <動画\|--synthetic> [フォルダ]` | 文字起こしからサマリーを作成して出力する（フォルダを渡すと画面を PNG に書き出し、元のファイルは戻す） |
 | `--debug-transcript-ui <動画> <フォルダ>` | 会議の確認パネル・文字起こしウィンドウ・動画エディタを PNG に書き出す |
 | `--debug-meetings` | 今見つかる会議と、マイクが使われているかを出力する |
 | `--debug-record-resize <フォルダ>` | テスト用ウィンドウを収録しながら大きさを変え、前後のコマを PNG に書き出す（`--on-retina` / `--debug-quality high` も可） |
@@ -229,6 +231,7 @@ Shotter は macOS の「画面収録」の許可が必要です。初回起動�
 | 文字起こし（macOS 26 以降） | Apple SpeechAnalyzer / SpeechTranscriber | Mac の中だけで処理。言語のモデルは初回にシステムが入れる |
 | 文字起こし（macOS 13〜15） | Apple SFSpeechRecognizer（オンデバイス） | 50 秒ずつに分けて認識する。初回に音声認識の許可を求める |
 | 話者分離・声紋 | FluidAudio（pyannote の分割 + WeSpeaker の声紋）。話者へのまとめは補助ツール内の階層的クラスタリング | macOS 14 以降。初回にモデル（約 30MB）を Hugging Face から取得 |
+| サマリー（重要事項・TODO） | Apple Intelligence（FoundationModels） | macOS 26 以降（Apple Intelligence 対応の Mac）。Mac の中だけで処理 |
 
 1. 動画の音声トラック（Mac の音・マイク）を、それぞれ 16kHz モノラルの WAV に書き出す
 2. それぞれを文字起こしする。エンジンは間の短い発言を 1 つにまとめるので、単語ごとの時刻も受け取る
@@ -237,7 +240,8 @@ Shotter は macOS の「画面収録」の許可が必要です。初回起動�
    コサイン類似度 0.6 以上なら名前をつける。名前をつけて覚えるとき、その人がいちばん長く続けて話した
    区間から最大 6 秒を `VoiceSamples/<ID>.m4a` に切り出し、声紋の一覧で聞けるようにする
 5. マイクの発言のうち、相手の発言と同じ時刻でほぼ同じ言葉の部分（スピーカーの音を拾っただけのもの）を捨てる
-6. 動画の横に `<名前>.transcript.json` として保存する（履歴から消すといっしょに消える）
+6. 発言から重要事項と TODO のサマリーを作る（macOS 26 以降・Apple Intelligence。長い会議は区切って要約してからまとめる）
+7. 動画の横に `<名前>.transcript.json` として保存する（履歴から消すといっしょに消える）
 
 会議の検出は 3 秒おきに、ウィンドウの一覧（名前は画面収録の権限で読める）と、マイクがどこかで
 使われているか（CoreAudio）から判定します。Zoom は「Zoom ミーティング」などのウィンドウ、

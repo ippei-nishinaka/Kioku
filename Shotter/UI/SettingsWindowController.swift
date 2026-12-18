@@ -215,6 +215,10 @@ final class SettingsModel: ObservableObject {
         didSet { Preferences.transcriptionLanguage = transcriptionLanguage }
     }
 
+    @Published var summarizesTranscript: Bool {
+        didSet { Preferences.summarizesTranscript = summarizesTranscript }
+    }
+
     @Published var separatesSpeakers: Bool {
         didSet { Preferences.separatesSpeakers = separatesSpeakers }
     }
@@ -275,6 +279,7 @@ final class SettingsModel: ObservableObject {
         mutedMeetingServices = Preferences.mutedMeetingServices
         autoTranscription = Preferences.autoTranscription
         transcriptionLanguage = Preferences.transcriptionLanguage
+        summarizesTranscript = Preferences.summarizesTranscript
         separatesSpeakers = Preferences.separatesSpeakers
         ownSpeakerName = Preferences.ownSpeakerName
         imageFormat = Preferences.imageFormat
@@ -314,6 +319,7 @@ final class SettingsModel: ObservableObject {
         mutedMeetingServices = []
         autoTranscription = .meetings
         transcriptionLanguage = .default
+        summarizesTranscript = true
         separatesSpeakers = true
         imageFormat = .png
         jpegQuality = 0.9
@@ -613,6 +619,12 @@ struct SettingsView: View {
                         Text(language.title).tag(language)
                     }
                 }
+                Toggle("重要事項と TODO のサマリーを作成する", isOn: $model.summarizesTranscript)
+                if model.summarizesTranscript, let reason = TranscriptSummarizer.unavailableReason {
+                    Label(reason, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
 
             Section("話者") {
@@ -633,7 +645,7 @@ struct SettingsView: View {
 
             Section {
                 DisclosureGroup("処理のしくみ", isExpanded: $showsEngineInfo) {
-                    caption("文字起こしは \(SpeechEngine.name)、話者分離は \(SpeakerDiarizer.engineName) で、どちらも Mac の中だけで処理します。音声や声紋を外へ送ることはありません。")
+                    caption("文字起こしは \(SpeechEngine.name)、話者分離は \(SpeakerDiarizer.engineName)、サマリーの作成は \(TranscriptSummarizer.engineName)（macOS 26 以降）で、どれも Mac の中だけで処理します。音声や声紋、文字起こしの内容を外へ送ることはありません。")
                     caption("自分の声はマイク、相手の声は Mac の音として別々に録っているので、相手側だけを声紋で聞き分けます。初回は話者分離のモデル（約 30MB）をダウンロードします。")
                     caption("収録前のバーの「文字起こしする」でも切り替えられ、動画エディタの「文字起こし」ボタンからあとで行うこともできます。")
                 }

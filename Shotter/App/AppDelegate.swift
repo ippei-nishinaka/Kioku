@@ -75,6 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugSupport.runTranscriptionAndQuit()
             return
         }
+        if CommandLine.arguments.contains("--debug-summarize") {
+            DebugSupport.runSummarizeAndQuit()
+            return
+        }
         if CommandLine.arguments.contains("--debug-transcript-ui") {
             DebugSupport.dumpTranscriptUIAndQuit()
             return

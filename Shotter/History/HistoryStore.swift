@@ -379,7 +379,8 @@ final class HistoryStore: ObservableObject {
         let key = item.url.standardizedFileURL
         if NSApp.windows.contains(where: { $0.isVisible && $0.representedURL?.standardizedFileURL == key })
             || TranscriptWindowController.isOpen(for: key)
-            || TranscriptionCoordinator.shared.job(for: key) != nil {
+            || TranscriptionCoordinator.shared.job(for: key) != nil
+            || TranscriptionCoordinator.shared.isSummarizing(key) {
             throw RenameError.inUse
         }
 

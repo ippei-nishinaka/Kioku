@@ -70,6 +70,15 @@ struct Transcript: Codable, Equatable {
         var end: Double
     }
 
+    /// 文字起こしからまとめた重要事項とやること（TODO）。
+    struct Summary: Codable, Equatable {
+        var keyPoints: [String]
+        var todos: [String]
+        var createdAt: Date = Date()
+
+        var isEmpty: Bool { keyPoints.isEmpty && todos.isEmpty }
+    }
+
     var speakers: [Speaker]
     var segments: [Segment]
     var language: String
@@ -80,6 +89,8 @@ struct Transcript: Codable, Equatable {
     var notes: [String] = []
     /// 話者分離の結果そのもの（話者分離をしたときだけ。この仕組みより前の文字起こしには無い）。
     var speakerSpans: [SpeakerSpan]? = nil
+    /// 重要事項と TODO のサマリー（Apple Intelligence で作ったときだけ）。
+    var summary: Summary? = nil
 
     func speaker(for key: String) -> Speaker? {
         speakers.first { $0.key == key }
@@ -118,15 +129,39 @@ struct Transcript: Codable, Equatable {
     func exported(as format: ExportFormat, title: String) -> String {
         switch format {
         case .text:
-            return groupedTurns().map { turn in
+            var sections: [String] = []
+            if let summary, !summary.isEmpty {
+                var lines = ["■ 重要事項"]
+                lines += (summary.keyPoints.isEmpty ? ["なし"] : summary.keyPoints).map { "・\($0)" }
+                lines += ["", "■ TODO"]
+                lines += (summary.todos.isEmpty ? ["なし"] : summary.todos).map { "・\($0)" }
+                sections.append(lines.joined(separator: "\n"))
+            }
+            let body = groupedTurns().map { turn in
                 "[\(Self.clock(turn.start))] \(speakerName(for: turn.speakerKey)): \(turn.text)"
             }.joined(separator: "\n")
+            if !body.isEmpty || sections.isEmpty {
+                sections.append(body)
+            }
+            return sections.joined(separator: "\n\n")
 
         case .markdown:
             var lines = ["# \(title)", ""]
             let names = speakers.map(\.name)
             if !names.isEmpty {
                 lines.append("参加者: " + names.joined(separator: "、"))
+                lines.append("")
+            }
+            if let summary, !summary.isEmpty {
+                lines.append("## 重要事項")
+                lines.append("")
+                lines += (summary.keyPoints.isEmpty ? ["なし"] : summary.keyPoints).map { "- \($0)" }
+                lines.append("")
+                lines.append("## TODO")
+                lines.append("")
+                lines += summary.todos.isEmpty ? ["- なし"] : summary.todos.map { "- [ ] \($0)" }
+                lines.append("")
+                lines.append("## 発言")
                 lines.append("")
             }
             for turn in groupedTurns() {

@@ -15,7 +15,7 @@ extension DebugSupport {
         log("書き出しました: \(url.lastPathComponent)")
     }
 
-    /// `--debug-transcribe <動画>` で文字起こし・話者分離を通しで行い、結果を stderr に出して終了する。
+    /// `--debug-transcribe <動画>` で文字起こし・話者分離・サマリー作成を通しで行い、結果を stderr に出して終了する。
     @MainActor
     static func runTranscriptionAndQuit() {
         guard let index = CommandLine.arguments.firstIndex(of: "--debug-transcribe"),
@@ -44,6 +44,128 @@ extension DebugSupport {
                 log("文字起こしの結果がありません")
             }
             NSApp.terminate(nil)
+        }
+    }
+
+    /// `--debug-summarize <動画|--synthetic> [出力先フォルダ]` で、文字起こしからサマリーを作成して出力し、
+    /// 出力先フォルダがあれば文字起こしウィンドウの各状態を PNG に書き出して終了する（元の `.transcript.json` は書き換えない）。
+    @MainActor
+    static func runSummarizeAndQuit() {
+        guard let index = CommandLine.arguments.firstIndex(of: "--debug-summarize"),
+              CommandLine.arguments.indices.contains(index + 1)
+        else { NSApp.terminate(nil); return }
+
+        let target = CommandLine.arguments[index + 1]
+        let folder: URL? = CommandLine.arguments.indices.contains(index + 2)
+            ? URL(fileURLWithPath: CommandLine.arguments[index + 2])
+            : nil
+
+        Task { @MainActor in
+            defer { NSApp.terminate(nil) }
+            if let folder {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+
+            log("要約エンジン: \(TranscriptSummarizer.engineName)  利用可否: \(TranscriptSummarizer.unavailableReason ?? "利用可能")")
+
+            let videoURL: URL
+            let transcriptURL: URL
+            let originalData: Data?
+            var tempDirectory: URL?
+
+            if target == "--synthetic" {
+                let dir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("Shotter-DebugSummary-\(UUID().uuidString)", isDirectory: true)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                tempDirectory = dir
+                videoURL = dir.appendingPathComponent("261217100000 週次プロダクト定例.mov")
+                try? Data().write(to: videoURL)
+                transcriptURL = HistoryStore.shared.transcriptURL(for: videoURL)
+                originalData = nil
+
+                let synthetic = Transcript(
+                    speakers: [
+                        .init(key: "me", name: "自分", isMe: true),
+                        .init(key: "speaker-1", name: "田中", isMe: false),
+                        .init(key: "speaker-2", name: "佐藤", isMe: false),
+                    ],
+                    segments: [
+                        .init(start: 4, end: 16, speakerKey: "me", text: "今週の定例を始めます。来週12月25日のバージョン1.4リリースに向けて、各担当の進捗と残りの課題を確認したいです。"),
+                        .init(start: 18, end: 34, speakerKey: "speaker-1", text: "バックエンドのAPI改修は昨日すべてマージしました。ただ、ピーク時の負荷テストがまだなので、水曜日の夕方までに負荷テストを実施してSlackに結果を共有します。"),
+                        .init(start: 36, end: 51, speakerKey: "speaker-2", text: "設定画面と文字起こし画面のデザイン調整はあと1件だけ残っています。木曜日の午前中にはプルリクエストを出せる見込みです。"),
+                        .init(start: 53, end: 68, speakerKey: "me", text: "ありがとうございます。ではリリース日は予定どおり12月25日で確定します。私の方で今日中にリリースノートの下書きを作って共有します。"),
+                        .init(start: 70, end: 82, speakerKey: "speaker-1", text: "あと、ステージング環境の証明書が来月15日に切れるので、年内に更新手順を確認しておきます。"),
+                    ],
+                    language: "ja-JP",
+                    engine: "Apple SpeechAnalyzer + FluidAudio",
+                    createdAt: Date(),
+                    notes: []
+                )
+                HistoryStore.shared.saveTranscript(synthetic, for: videoURL)
+            } else {
+                videoURL = URL(fileURLWithPath: target).standardizedFileURL
+                transcriptURL = HistoryStore.shared.transcriptURL(for: videoURL)
+                originalData = try? Data(contentsOf: transcriptURL)
+            }
+
+            defer {
+                if let tempDirectory {
+                    try? FileManager.default.removeItem(at: tempDirectory)
+                } else if let originalData {
+                    try? originalData.write(to: transcriptURL, options: .atomic)
+                } else {
+                    try? FileManager.default.removeItem(at: transcriptURL)
+                }
+            }
+
+            guard var transcript = HistoryStore.shared.loadTranscript(for: videoURL) else {
+                log("文字起こしが見つかりません: \(transcriptURL.path)")
+                return
+            }
+
+            if let folder, !CommandLine.arguments.contains("--debug-transcript-summary-collapsed") {
+                var withoutSummary = transcript
+                withoutSummary.summary = nil
+                HistoryStore.shared.saveTranscript(withoutSummary, for: videoURL)
+                TranscriptWindowController.show(for: videoURL)
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                writePNG(of: NSApp.windows.first { $0.title == "文字起こし" }, to: folder.appendingPathComponent("transcript-before-summary.png"))
+            }
+
+            let started = Date()
+            do {
+                let summary = try await TranscriptSummarizer.summarize(transcript)
+                log(String(format: "所要: %.2f 秒", Date().timeIntervalSince(started)))
+                log("重要事項 (\(summary.keyPoints.count) 件):")
+                for item in summary.keyPoints { log("  • \(item)") }
+                log("TODO (\(summary.todos.count) 件):")
+                for item in summary.todos { log("  □ \(item)") }
+
+                transcript.summary = summary
+                log("--- テキスト書き出し ---")
+                log(transcript.exported(as: .text, title: "会議の記録"))
+                log("--- Markdown 書き出し ---")
+                log(transcript.exported(as: .markdown, title: "会議の記録"))
+
+                if let folder {
+                    HistoryStore.shared.saveTranscript(transcript, for: videoURL)
+                    TranscriptWindowController.reload(for: videoURL)
+                    TranscriptWindowController.show(for: videoURL)
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    let pngName = CommandLine.arguments.contains("--debug-transcript-summary-collapsed")
+                        ? "transcript-summary-collapsed.png"
+                        : "transcript-summary.png"
+                    writePNG(of: NSApp.windows.first { $0.title == "文字起こし" }, to: folder.appendingPathComponent(pngName))
+
+                    if !CommandLine.arguments.contains("--debug-transcript-summary-collapsed") {
+                        SettingsWindowController.show(pane: .meeting)
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        writePNG(of: NSApp.windows.first { $0.title == "Shotter 設定" }, to: folder.appendingPathComponent("settings-meeting.png"))
+                    }
+                }
+            } catch {
+                log("サマリー作成失敗: \(error.localizedDescription)")
+            }
         }
     }
 
