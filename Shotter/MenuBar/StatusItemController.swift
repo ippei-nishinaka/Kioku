@@ -26,13 +26,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private func configureButton() {
         guard let button = statusItem.button else { return }
 
-        let image = NSImage(
-            systemSymbolName: "camera",
-            accessibilityDescription: "Shotter"
-        )
-        // テンプレート画像にすることでライト/ダークモードに追従して着色される。
-        image?.isTemplate = true
-        button.image = image
+        // アプリアイコンと同じ形（点線の枠＋塗りつぶしのカメラ）。並んだ他のアイコンに
+        // 埋もれないよう、細い線の SF Symbol ではなく太い線と塗りで描く。
+        // テンプレート画像なのでライト/ダークモードに追従して着色される。
+        button.image = AppGlyph.templateImage(pointSize: 17, accessibilityDescription: "Shotter")
+        button.imagePosition = .imageOnly
         button.toolTip = "Shotter"
     }
 
