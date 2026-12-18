@@ -3,11 +3,12 @@ import AppKit
 /// 動画の文字起こしと話者分離、サマリーの作成を、1 本ずつ順番に裏で行う。
 ///
 /// 1. 音声トラックを 16kHz モノラルの WAV に書き出す（Mac の音とマイクは別のトラック）
-/// 2. それぞれを文字起こしする（SpeechEngine）
-/// 3. Mac の音（会議の相手）を話者分離し（SpeakerDiarizer）、登録済みの声紋と照らして名前をつける
-/// 4. マイクの発言は「自分」にする。スピーカーの音をマイクが拾った分（同じ時刻・ほぼ同じ文）は捨てる
-/// 5. 重要事項と TODO のサマリーを作る（TranscriptSummarizer / Apple Intelligence）
-/// 6. 動画の横に `.transcript.json` として保存する
+/// 2. 映像に映った文字を読み、固有名詞などを聞き取りのヒントとして集める（ScreenVocabulary）
+/// 3. それぞれを文字起こしする（SpeechEngine）。あとで画面の語の聞き違いを読みの近さで直す（VocabularyCorrector）
+/// 4. Mac の音（会議の相手）を話者分離し（SpeakerDiarizer）、登録済みの声紋と照らして名前をつける
+/// 5. マイクの発言は「自分」にする。スピーカーの音をマイクが拾った分（同じ時刻・ほぼ同じ文）は捨てる
+/// 6. 重要事項と TODO のサマリーを作る（TranscriptSummarizer / Apple Intelligence）
+/// 7. 動画の横に `.transcript.json` として保存する
 @MainActor
 final class TranscriptionCoordinator: ObservableObject {
 
@@ -167,6 +168,25 @@ final class TranscriptionCoordinator: ObservableObject {
         let audible = tracks.filter { !$0.isSilent }
         guard !audible.isEmpty else { throw TranscriptionError.noAudio }
 
+        // 画面に映った固有名詞・用語を集め、聞き取りのヒントにする（全体の 0〜10%）。
+        var notes: [String] = []
+        var vocabulary: [String]?
+        if Preferences.usesScreenVocabulary {
+            update(url, phase: "画面の文字を読み取っています", progress: 0)
+            do {
+                vocabulary = try await ScreenVocabulary.collect(from: url) { [weak self] fraction in
+                    Task { @MainActor in
+                        self?.update(url, phase: "画面の文字を読み取っています", progress: fraction * 0.10)
+                    }
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                notes.append("画面の文字を読み取れなかったため、聞き取りのヒントなしで文字起こししました。\(error.localizedDescription)")
+            }
+        }
+
+        // 文字起こし（全体の 10〜75%）。
         let language = Preferences.transcriptionLanguage
         var phrasesByRole: [AudioTrackRole: [RecognizedPhrase]] = [:]
         for (index, track) in audible.enumerated() {
@@ -174,20 +194,20 @@ final class TranscriptionCoordinator: ObservableObject {
             let label = track.role == .microphone ? "自分の声" : (track.role == .system ? "相手の声" : "音声")
             let base = Double(index) / Double(audible.count)
             let span = 1 / Double(audible.count)
-            update(url, phase: "\(label)を文字起こししています", progress: base * 0.75)
+            update(url, phase: "\(label)を文字起こししています", progress: 0.10 + base * 0.65)
             phrasesByRole[track.role] = try await SpeechEngine.transcribe(
                 track.url,
                 duration: track.duration,
-                language: language
+                language: language,
+                vocabulary: vocabulary ?? []
             ) { [weak self] fraction in
                 Task { @MainActor in
-                    self?.update(url, phase: "\(label)を文字起こししています", progress: (base + fraction * span) * 0.75)
+                    self?.update(url, phase: "\(label)を文字起こししています", progress: 0.10 + (base + fraction * span) * 0.65)
                 }
             }
         }
 
         // 相手側（自分のマイク以外）を話者分離する。
-        var notes: [String] = []
         var diarization: DiarizationOutput?
         let remoteTrack = audible.first { $0.role != .microphone }
         if let remoteTrack, Preferences.separatesSpeakers {
@@ -220,6 +240,14 @@ final class TranscriptionCoordinator: ObservableObject {
             engine: engine,
             notes: notes
         )
+        transcript.vocabulary = vocabulary
+        // 画面の語の聞き違いを、読みの近さで直す（SpeechTranscriber は語のヒントを反映しないため）。
+        if let vocabulary {
+            let entries = VocabularyCorrector.entries(for: vocabulary)
+            for index in transcript.segments.indices {
+                transcript.segments[index].text = VocabularyCorrector.correct(transcript.segments[index].text, using: entries).text
+            }
+        }
 
         if Preferences.summarizesTranscript, !transcript.segments.isEmpty, TranscriptSummarizer.isAvailable {
             try Task.checkCancellation()

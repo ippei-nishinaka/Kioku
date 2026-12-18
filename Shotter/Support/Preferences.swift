@@ -46,6 +46,7 @@ enum Preferences {
         static let autoTranscription = "autoTranscription"
         static let transcriptionLocale = "transcriptionLocale"
         static let summarizesTranscript = "summarizesTranscript"
+        static let usesScreenVocabulary = "usesScreenVocabulary"
         static let separatesSpeakers = "separatesSpeakers"
         static let ownSpeakerName = "ownSpeakerName"
         static let copilotURL = "copilotURL"
@@ -379,6 +380,12 @@ enum Preferences {
     static var summarizesTranscript: Bool {
         get { defaults.object(forKey: Key.summarizesTranscript) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.summarizesTranscript) }
+    }
+
+    /// 動画に映った文字を読み、固有名詞などを文字起こしのヒントにするか（既定は ON）。
+    static var usesScreenVocabulary: Bool {
+        get { defaults.object(forKey: Key.usesScreenVocabulary) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.usesScreenVocabulary) }
     }
 
     /// 相手側の音声を話者ごとに分けるか（既定は ON）。
