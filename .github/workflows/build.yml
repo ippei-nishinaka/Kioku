@@ -36,12 +36,12 @@ jobs:
           cat > /tmp/notes.md <<'NOTES'
           ## インストール
 
-          1. 下の `Shotter-*.zip` をダウンロードして展開し、`Shotter.app` を「アプリケーション」フォルダへ移動します
+          1. 下の `Kiroku-*.zip` をダウンロードして展開し、`Kiroku.app` を「アプリケーション」フォルダへ移動します
           2. **このアプリは Apple の公証を受けていないため、そのままでは開けません。**
              ターミナルで次を実行してください（1 回だけ）
 
              ```
-             xattr -dr com.apple.quarantine /Applications/Shotter.app
+             xattr -dr com.apple.quarantine /Applications/Kiroku.app
              ```
 
              ターミナルを使いたくない場合は、一度アプリを開こうとしたあと
@@ -51,6 +51,6 @@ jobs:
           Apple Silicon / Intel 両対応（universal binary）、macOS 13 以降で動作します。
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/*.zip \
-            --title "Shotter $GITHUB_REF_NAME" \
+            --title "Kiroku $GITHUB_REF_NAME" \
             --notes-file /tmp/notes.md \
             --generate-notes
