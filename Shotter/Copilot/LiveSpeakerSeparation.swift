@@ -6,13 +6,6 @@ import Foundation
 /// 話者分離の補助ツールは「できあがった音声ファイルを丸ごと解析する」作りなので、収録中は
 /// 相手の音声を時間軸のとおりにためておき、定期的に直近の部分を渡して、結果を話者の区間として受け取る。
 
-/// ある話者が話していた区間。`key` は収録の間ずっと同じ人に同じ値（"speaker-1" など）。
-struct LiveSpan: Equatable {
-    var key: String
-    var start: Double
-    var end: Double
-}
-
 enum LiveSpeakerSeparation {
 
     /// 話者分離の結果を、これまでの区間につなげる。
@@ -25,11 +18,11 @@ enum LiveSpeakerSeparation {
     ///   - nextIndex: 新しい話者に振る番号。
     /// - Returns: つなげた区間と、補助ツールの名前から `key` への対応。
     static func merge(
-        previous: [LiveSpan],
+        previous: [Transcript.SpeakerSpan],
         output: DiarizationOutput,
         offset: Double,
         nextIndex: inout Int
-    ) -> (spans: [LiveSpan], keyForLabel: [String: String]) {
+    ) -> (spans: [Transcript.SpeakerSpan], keyForLabel: [String: String]) {
         let fresh = output.segments
             .map { (label: $0.speaker, start: $0.start + offset, end: $0.end + offset) }
             .sorted { $0.start < $1.start }
@@ -54,13 +47,13 @@ enum LiveSpeakerSeparation {
                 covered.append((segment.start, segment.end))
             }
         }
-        var spans: [LiveSpan] = []
+        var spans: [Transcript.SpeakerSpan] = []
         for old in previous {
             spans += subtract(covered, from: (old.start, old.end))
                 .filter { $0.end - $0.start >= 0.3 }
-                .map { LiveSpan(key: old.key, start: $0.start, end: $0.end) }
+                .map { Transcript.SpeakerSpan(speakerKey: old.speakerKey, start: $0.start, end: $0.end) }
         }
-        spans += fresh.map { LiveSpan(key: keyForLabel[$0.label]!, start: $0.start, end: $0.end) }
+        spans += fresh.map { Transcript.SpeakerSpan(speakerKey: keyForLabel[$0.label]!, start: $0.start, end: $0.end) }
         return (spans.sorted { $0.start < $1.start }, keyForLabel)
     }
 
@@ -80,24 +73,6 @@ enum LiveSpeakerSeparation {
             }
         }
         return pieces
-    }
-
-    /// 時間がいちばん重なる話者。重なりがなければ、いちばん近い区間の話者。区間がなければ nil。
-    static func speaker(start: Double, end: Double, in spans: [LiveSpan]) -> String? {
-        guard !spans.isEmpty else { return nil }
-        var overlaps: [String: Double] = [:]
-        for span in spans {
-            let overlap = min(end, span.end) - max(start, span.start)
-            if overlap > 0 { overlaps[span.key, default: 0] += overlap }
-        }
-        if let best = overlaps.max(by: { $0.value < $1.value }) { return best.key }
-
-        let middle = (start + end) / 2
-        return spans.min { distance(middle, to: $0) < distance(middle, to: $1) }?.key
-    }
-
-    private static func distance(_ time: Double, to span: LiveSpan) -> Double {
-        time < span.start ? span.start - time : max(0, time - span.end)
     }
 
     /// "speaker-3" → 3。

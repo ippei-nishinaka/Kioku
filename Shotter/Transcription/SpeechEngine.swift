@@ -78,7 +78,7 @@ enum SpeechEngine {
 // SpeechAnalyzer は macOS 26 の SDK（Swift 6.2 以降に同梱）にしかないので、古い SDK ではビルドから外す。
 #if compiler(>=6.2)
 @available(macOS 26, *)
-private enum ModernSpeechEngine {
+enum ModernSpeechEngine {
 
     static func transcribe(
         _ url: URL,
@@ -138,7 +138,7 @@ private enum ModernSpeechEngine {
     }
 
     /// 結果の文字列を、時刻のついた単位に分ける。時刻のない部分（句読点など）は前の単位につなげる。
-    private static func tokens(of text: AttributedString) -> [RecognizedToken] {
+    static func tokens(of text: AttributedString) -> [RecognizedToken] {
         var tokens: [RecognizedToken] = []
         for run in text.runs {
             let piece = String(text[run.range].characters)

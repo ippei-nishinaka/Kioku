@@ -39,7 +39,8 @@ final class LiveTranscriber: ObservableObject {
     /// 登録済みの声紋と一致して、自動でついた名前。
     private var autoNames: [String: String] = [:]
     private var voiceprintIDs: [String: UUID] = [:]
-    private var spans: [LiveSpan] = []
+    /// 相手側の話者分離の結果（20 秒ごとに分け直した結果をつないだもの）。key は収録の間ずっと同じ人に同じ値。
+    private var spans: [Transcript.SpeakerSpan] = []
     private var spanEmbeddings: [String: [Float]] = [:]
     private var nextSpeakerIndex = 1
     private var archive: LiveAudioArchive?
@@ -52,8 +53,8 @@ final class LiveTranscriber: ObservableObject {
     private static func emptyTranscript() -> Transcript {
         Transcript(
             speakers: [
-                .init(key: "me", name: Preferences.ownSpeakerName, isMe: true),
-                .init(key: "other", name: "相手", isMe: false),
+                .init(key: TranscriptAssembler.ownKey, name: Preferences.ownSpeakerName, isMe: true),
+                .init(key: TranscriptAssembler.remoteKey, name: "相手", isMe: false),
             ],
             segments: [], language: Preferences.transcriptionLanguage.rawValue,
             engine: "Apple SpeechAnalyzer（収録中）", createdAt: Date()
@@ -180,35 +181,6 @@ final class LiveTranscriber: ObservableObject {
         rebuild()
     }
 
-    /// 認識結果を、。！？!? や「. 」の区切りで一文ごとに分ける。時間は文字数の割合で割り振る。
-    static func sentences(of phrase: RecognizedPhrase) -> [RecognizedPhrase] {
-        let characters = Array(phrase.text)
-        var pieces: [String] = []
-        var current = ""
-        for (index, character) in characters.enumerated() {
-            current.append(character)
-            let isTerminator = "。！？!?".contains(character)
-                || (character == "." && (index + 1 == characters.count || characters[index + 1] == " "))
-            if isTerminator {
-                pieces.append(current)
-                current = ""
-            }
-        }
-        if !current.isEmpty { pieces.append(current) }
-
-        let trimmed = pieces.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard trimmed.count > 1 else { return [phrase] }
-
-        let total = Double(trimmed.reduce(0) { $0 + $1.count })
-        var offset = 0.0
-        return trimmed.map { text in
-            let start = phrase.start + (phrase.end - phrase.start) * offset / total
-            offset += Double(text.count)
-            let end = phrase.start + (phrase.end - phrase.start) * offset / total
-            return RecognizedPhrase(start: start, end: end, text: text)
-        }
-    }
-
     /// 話者の名前を変える。ここまでの発言と、これからの発言に反映される。
     /// - Parameter registersVoiceprint: 声紋を覚えて、次の会議から自動でこの名前にする。
     func rename(_ key: String, to name: String, registersVoiceprint: Bool = false) {
@@ -237,30 +209,19 @@ final class LiveTranscriber: ObservableObject {
         if let volatileMe { mine.append(volatileMe) }
         if let volatileOther { others.append(volatileOther) }
 
-        // 相手の声がマイクに回り込んだ分は、同じ時間に似た内容がある自分の発言として落とす。
-        mine = mine.filter { phrase in
-            !others.contains { other in
-                TranscriptionCoordinator.overlap(phrase.start, phrase.end, other.start, other.end) > 0.5 * (phrase.end - phrase.start)
-                    && TranscriptionCoordinator.similarity(phrase.text, other.text) >= 0.6
-            }
-        }
-
-        // 一文ごとに行を分ける。話している途中の文は、最後の行として伸びていく。
-        // 相手の文は、話者分離の結果があれば時間のいちばん重なる話者に、なければ「相手」にする。
-        let otherSentences = others.flatMap { Self.sentences(of: $0) }.map { sentence in
-            (LiveSpeakerSeparation.speaker(start: sentence.start, end: sentence.end, in: spans) ?? "other", sentence)
-        }
+        // 収録後の文字起こしと同じ組み立て。話している途中の発言は、最後の区切りとして伸びていく。
+        // 話者分離の結果がまだなければ、相手の発言は「相手」ひとまとめになる。
         var next = transcript
-        next.segments = (mine.flatMap { Self.sentences(of: $0) }.map { ("me", $0) } + otherSentences)
-            .sorted { $0.1.start < $1.1.start }
-            .map { Transcript.Segment(start: $0.1.start, end: $0.1.end, speakerKey: $0.0, text: $0.1.text) }
+        next.segments = TranscriptAssembler.segments(microphone: mine, remote: others, spans: spans)
 
-        var speakers: [Transcript.Speaker] = [.init(key: "me", name: Preferences.ownSpeakerName, isMe: true)]
-        let used = Set(otherSentences.map(\.0))
-        if used.contains("other") || used.isEmpty {
-            speakers.append(.init(key: "other", name: speakerNames["other"] ?? "相手", isMe: false))
+        let own = TranscriptAssembler.ownKey
+        let remote = TranscriptAssembler.remoteKey
+        var speakers: [Transcript.Speaker] = [.init(key: own, name: Preferences.ownSpeakerName, isMe: true)]
+        let used = Set(next.segments.map(\.speakerKey)).subtracting([own])
+        if used.contains(remote) || used.isEmpty {
+            speakers.append(.init(key: remote, name: speakerNames[remote] ?? "相手", isMe: false))
         }
-        for key in used.filter({ $0 != "other" }).sorted(by: { LiveSpeakerSeparation.number(of: $0) < LiveSpeakerSeparation.number(of: $1) }) {
+        for key in used.subtracting([remote]).sorted(by: { LiveSpeakerSeparation.number(of: $0) < LiveSpeakerSeparation.number(of: $1) }) {
             speakers.append(.init(
                 key: key,
                 name: speakerNames[key] ?? autoNames[key] ?? "話者 \(LiveSpeakerSeparation.number(of: key))",
@@ -400,7 +361,9 @@ private final class LiveSource: @unchecked Sendable {
                     let start = result.range.start.seconds
                     let end = CMTimeRangeGetEnd(result.range).seconds
                     guard !text.isEmpty, start.isFinite, end.isFinite else { continue }
-                    onPhrase(RecognizedPhrase(start: start, end: end, text: text), result.isFinal)
+                    // 単語ごとの時刻も渡す。話者の切り替わりを単語の単位で見るため。
+                    let tokens = ModernSpeechEngine.tokens(of: result.text)
+                    onPhrase(RecognizedPhrase(start: start, end: end, text: text, tokens: tokens), result.isFinal)
                 }
             } catch {}
         }
@@ -443,8 +406,9 @@ private final class LiveSource: @unchecked Sendable {
         let seconds = time.seconds
         archive?.append(converted, atSeconds: seconds)
         // 音が途切れて届かなかった時間があっても、解析の時間軸がずれないよう開始時刻を渡す。
-        // 時刻が戻ってしまうとき（重なり）は、前の続きとして渡す。
-        if seconds.isFinite, seconds >= lastEnd - 0.05 {
+        // 時刻が戻ってしまうとき（重なり）は、前の続きとして渡す。わずかでも前の終わりより早い時刻を渡すと、
+        // SpeechAnalyzer は「前の音声と重なる」エラーで止まってしまう（変換で長さが数ミリ秒ずれることがある）。
+        if seconds.isFinite, seconds >= lastEnd {
             continuation.yield(AnalyzerInput(buffer: converted, bufferStartTime: time))
             lastEnd = seconds + Double(converted.frameLength) / converted.format.sampleRate
         } else {

@@ -848,7 +848,7 @@ struct SettingsView: View {
             Section {
                 DisclosureGroup("処理のしくみ", isExpanded: $showsEngineInfo) {
                     caption("文字起こしは \(SpeechEngine.name)、話者分離は \(SpeakerDiarizer.engineName)、サマリーの作成は \(TranscriptSummarizer.engineName)（macOS 26 以降）で、どれも Mac の中だけで処理します。音声や声紋、文字起こしの内容を外へ送ることはありません。")
-                    caption("自分の声はマイク、相手の声は Mac の音として別々に録っているので、相手側だけを声紋で聞き分けます。初回は話者分離のモデル（約 30MB）をダウンロードします。")
+                    caption("自分の声はマイク、相手の声は Mac の音として別々に録っているので、相手側だけを声紋で聞き分けます。初回は話者分離のモデル（約 280MB）をダウンロードします。")
                     caption("収録前のバーの「文字起こしする」でも切り替えられ、動画エディタの「文字起こし」ボタンからあとで行うこともできます。")
                 }
             }
