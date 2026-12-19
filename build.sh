@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Kioku を Xcode なし (Command Line Tools のみ) でビルドするスクリプト。
+# Kiroku を Xcode なし (Command Line Tools のみ) でビルドするスクリプト。
 #
 #   ./build.sh            … デバッグビルド
 #   ./build.sh release    … リリースビルド (-O)
@@ -10,19 +10,19 @@
 #   ./build.sh dist       … 配布用の universal binary を作って zip に固める
 #   ./build.sh clean      … build/ と dist/ を削除
 #
-# 話者分離の補助ツール（tools/KiokuDiarizer、FluidAudio に依存）も SwiftPM でビルドして
-# Kioku.app/Contents/Helpers/ に入れる。初回は依存の取得とビルドに数分かかる。
-# KIOKU_SKIP_DIARIZER=1 なら作らない（その場合、文字起こしはできるが話者分離はできない）。
+# 話者分離の補助ツール（tools/KirokuDiarizer、FluidAudio に依存）も SwiftPM でビルドして
+# Kiroku.app/Contents/Helpers/ に入れる。初回は依存の取得とビルドに数分かかる。
+# KIROKU_SKIP_DIARIZER=1 なら作らない（その場合、文字起こしはできるが話者分離はできない）。
 #
 # dist で公証まで行う場合は、次の 2 つを環境変数で渡す。
 # どちらも未設定なら ad-hoc 署名のままパッケージだけ作る。
 #
-#   KIOKU_DEVELOPER_ID   例: "Developer ID Application: Your Name (TEAMID)"
-#   KIOKU_NOTARY_PROFILE xcrun notarytool store-credentials で作った プロファイル名
+#   KIROKU_DEVELOPER_ID   例: "Developer ID Application: Your Name (TEAMID)"
+#   KIROKU_NOTARY_PROFILE xcrun notarytool store-credentials で作った プロファイル名
 #
 set -euo pipefail
 
-APP_NAME="Kioku"
+APP_NAME="Kiroku"
 DEPLOYMENT_TARGET="13.0"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -174,11 +174,11 @@ cp "$SRC_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 
 # --- 話者分離の補助ツール ---------------------------------------------------
 # 実行速度が大きく変わるので、デバッグビルドでも常に release でビルドする。
-DIARIZER_DIR="$ROOT/tools/KiokuDiarizer"
+DIARIZER_DIR="$ROOT/tools/KirokuDiarizer"
 HELPERS_DIR="$APP_BUNDLE/Contents/Helpers"
 DIARIZER_BIN=""
-if [ "${KIOKU_SKIP_DIARIZER:-}" = "1" ]; then
-    echo "⏭  話者分離の補助ツールはビルドしません（KIOKU_SKIP_DIARIZER=1）"
+if [ "${KIROKU_SKIP_DIARIZER:-}" = "1" ]; then
+    echo "⏭  話者分離の補助ツールはビルドしません（KIROKU_SKIP_DIARIZER=1）"
 else
     echo "🔨 話者分離の補助ツール (FluidAudio) をビルド中"
     DIARIZER_SLICES=()
@@ -193,13 +193,13 @@ else
         if ! swift build "${SWIFTPM_ARGS[@]}" > "$LOG" 2>&1; then
             echo "❌ 話者分離の補助ツールをビルドできませんでした（$LOG）" >&2
             tail -20 "$LOG" >&2
-            echo "   補助ツールなしでビルドするには KIOKU_SKIP_DIARIZER=1 を付けてください" >&2
+            echo "   補助ツールなしでビルドするには KIROKU_SKIP_DIARIZER=1 を付けてください" >&2
             exit 1
         fi
-        DIARIZER_SLICES+=("$(swift build "${SWIFTPM_ARGS[@]}" --show-bin-path)/kioku-diarize")
+        DIARIZER_SLICES+=("$(swift build "${SWIFTPM_ARGS[@]}" --show-bin-path)/kiroku-diarize")
     done
     mkdir -p "$HELPERS_DIR"
-    DIARIZER_BIN="$HELPERS_DIR/kioku-diarize"
+    DIARIZER_BIN="$HELPERS_DIR/kiroku-diarize"
     if [ ${#DIARIZER_SLICES[@]} -gt 1 ]; then
         lipo -create -output "$DIARIZER_BIN" "${DIARIZER_SLICES[@]}"
     else
@@ -209,15 +209,15 @@ fi
 
 # --- 署名 -------------------------------------------------------------------
 if [ "$MODE" = "dist" ]; then
-    # 配布物では自己署名 "Kioku Dev" を使わない（他人の Mac では信頼されず、
+    # 配布物では自己署名 "Kiroku Dev" を使わない（他人の Mac では信頼されず、
     # かえって「壊れている」と判断されることがあるため）。
-    if [ -n "${KIOKU_DEVELOPER_ID:-}" ]; then
-        echo "🔏 署名 ID: $KIOKU_DEVELOPER_ID (hardened runtime)"
+    if [ -n "${KIROKU_DEVELOPER_ID:-}" ]; then
+        echo "🔏 署名 ID: $KIROKU_DEVELOPER_ID (hardened runtime)"
         if [ -n "$DIARIZER_BIN" ]; then
-            codesign --force --sign "$KIOKU_DEVELOPER_ID" \
+            codesign --force --sign "$KIROKU_DEVELOPER_ID" \
                 --options runtime --timestamp "$DIARIZER_BIN"
         fi
-        codesign --force --sign "$KIOKU_DEVELOPER_ID" \
+        codesign --force --sign "$KIROKU_DEVELOPER_ID" \
             --options runtime --timestamp "$APP_BUNDLE"
     else
         echo "🔏 署名 ID: ad-hoc（未公証。受け取った人は Gatekeeper の解除操作が必要です）"
@@ -226,13 +226,13 @@ if [ "$MODE" = "dist" ]; then
     fi
 else
     # ad-hoc 署名はビルドのたびに署名ハッシュが変わるため、画面収録の権限が
-    # 毎回リセットされる。自己署名の証明書 "Kioku Dev" がキーチェーンにあれば
+    # 毎回リセットされる。自己署名の証明書 "Kiroku Dev" がキーチェーンにあれば
     # そちらを使い、権限を維持できるようにする (作成: tools/create-signing-identity.sh)。
     # 旧名のころに作った "Shotter Dev" しか無ければ、それを使う（作り直さなくてよい）。
     SIGN_IDENTITY="-"
     IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-    if printf '%s' "$IDENTITIES" | grep -q '"Kioku Dev"'; then
-        SIGN_IDENTITY="Kioku Dev"
+    if printf '%s' "$IDENTITIES" | grep -q '"Kiroku Dev"'; then
+        SIGN_IDENTITY="Kiroku Dev"
         echo "🔏 署名 ID: $SIGN_IDENTITY"
     elif printf '%s' "$IDENTITIES" | grep -q '"Shotter Dev"'; then
         SIGN_IDENTITY="Shotter Dev"
@@ -246,9 +246,9 @@ fi
 
 echo "✅ ビルド成功: $APP_BUNDLE"
 
-# 指定した .app から起動している Kioku だけを終了させ、終わるまで待つ。
-# pkill -x Kioku だと /Applications 版や別のチェックアウトのビルドなど、
-# 動いている Kioku をすべて巻き込んで落としてしまう (Issue #24)。
+# 指定した .app から起動している Kiroku だけを終了させ、終わるまで待つ。
+# pkill -x Kiroku だと /Applications 版や別のチェックアウトのビルドなど、
+# 動いている Kiroku をすべて巻き込んで落としてしまう (Issue #24)。
 # 実行ファイルのフルパスを行頭で照合するので、同じパスを引数に含むシェルなどにも一致しない。
 # open で起動したプロセスの引数は NFD (濁点が分かれた形) になるので、NFC と NFD の両方で照合する。
 stop_app_at() {
@@ -267,7 +267,7 @@ stop_app_at() {
 }
 
 if [ "$RUN_AFTER_BUILD" = "yes" ]; then
-    # このビルドがすでに起動していれば一度終了させる (他の Kioku には触らない)
+    # このビルドがすでに起動していれば一度終了させる (他の Kiroku には触らない)
     stop_app_at "$APP_BUNDLE"
     open "$APP_BUNDLE"
     echo "🚀 起動しました (メニューバー右側のアイコンを確認してください)"
@@ -287,7 +287,7 @@ fi
 [ "$MODE" = "dist" ] || exit 0
 
 # --- 配布用パッケージ -------------------------------------------------------
-VERSION="${KIOKU_VERSION:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist")}"
+VERSION="${KIROKU_VERSION:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist")}"
 ZIP_PATH="$DIST_DIR/$APP_NAME-$VERSION.zip"
 
 mkdir -p "$DIST_DIR"
@@ -296,10 +296,10 @@ rm -f "$ZIP_PATH"
 # zip ではなく ditto を使う。バンドルの署名やシンボリックリンクが壊れないため。
 ditto -c -k --keepParent "$APP_BUNDLE" "$ZIP_PATH"
 
-if [ -n "${KIOKU_NOTARY_PROFILE:-}" ]; then
+if [ -n "${KIROKU_NOTARY_PROFILE:-}" ]; then
     echo "📮 公証に提出中（数分かかります）…"
     xcrun notarytool submit "$ZIP_PATH" \
-        --keychain-profile "$KIOKU_NOTARY_PROFILE" \
+        --keychain-profile "$KIROKU_NOTARY_PROFILE" \
         --wait
 
     echo "📎 チケットを添付中…"
@@ -312,7 +312,7 @@ if [ -n "${KIOKU_NOTARY_PROFILE:-}" ]; then
     echo "🔎 Gatekeeper の判定:"
     spctl --assess --type execute --verbose=2 "$APP_BUNDLE" 2>&1 | sed 's/^/   /'
 else
-    echo "⚠️  公証はスキップしました（KIOKU_NOTARY_PROFILE が未設定）"
+    echo "⚠️  公証はスキップしました（KIROKU_NOTARY_PROFILE が未設定）"
 fi
 
 echo

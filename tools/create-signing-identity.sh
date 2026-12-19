@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# 開発用の自己署名コード署名証明書 "Kioku Dev" を作成する。
+# 開発用の自己署名コード署名証明書 "Kiroku Dev" を作成する。
 #
 # ad-hoc 署名 (codesign -s -) だとビルドのたびに署名ハッシュが変わるため、
 # 「画面収録」の許可が毎回リセットされてしまう。安定した署名 ID で署名すると
@@ -8,12 +8,12 @@
 #
 # 実行するとキーチェーンへのアクセス許可を求めるダイアログが出ることがある。
 # うまくいかない場合は「キーチェーンアクセス.app > 証明書アシスタント >
-# 証明書を作成」で、名前 "Kioku Dev" / 証明書のタイプ「コード署名」/
+# 証明書を作成」で、名前 "Kiroku Dev" / 証明書のタイプ「コード署名」/
 # 自己署名を選んで手動作成しても同じ結果になる。
 #
 set -euo pipefail
 
-IDENTITY_NAME="Kioku Dev"
+IDENTITY_NAME="Kiroku Dev"
 
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "$IDENTITY_NAME"; then
     echo "✅ 署名 ID \"$IDENTITY_NAME\" はすでに存在します"
@@ -49,11 +49,11 @@ openssl pkcs12 -export \
     -in "$TMP_DIR/cert.pem" \
     -out "$TMP_DIR/identity.p12" \
     -name "$IDENTITY_NAME" \
-    -passout pass:kioku 2>/dev/null
+    -passout pass:kiroku 2>/dev/null
 
 KEYCHAIN="$(security default-keychain | sed -e 's/^ *"//' -e 's/"$//')"
 echo "📥 キーチェーンへ登録中: $KEYCHAIN"
-security import "$TMP_DIR/identity.p12" -k "$KEYCHAIN" -P kioku -T /usr/bin/codesign
+security import "$TMP_DIR/identity.p12" -k "$KEYCHAIN" -P kiroku -T /usr/bin/codesign
 
 echo "🔏 コード署名用に信頼設定を追加中（パスワードを求められる場合があります）…"
 security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$TMP_DIR/cert.pem"

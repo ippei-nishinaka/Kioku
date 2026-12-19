@@ -3,4 +3,4 @@ build/
 *.dSYM/
 xcuserdata/
 dist/
-tools/KiokuDiarizer/.build/
+tools/KirokuDiarizer/.build/
