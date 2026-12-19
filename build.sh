@@ -191,7 +191,7 @@ else
         fi
         LOG="$OBJ_DIR/diarizer-$arch.log"
         if ! swift build "${SWIFTPM_ARGS[@]}" > "$LOG" 2>&1; then
-            echo "❌ 話者分離の補助ツールをビルドできませんでした（$LOG）" >&2
+            echo "❌ 話者分離の補助ツールをビルドできませんでした（${LOG}）" >&2
             tail -20 "$LOG" >&2
             echo "   補助ツールなしでビルドするには KIROKU_SKIP_DIARIZER=1 を付けてください" >&2
             exit 1
@@ -236,7 +236,7 @@ else
         echo "🔏 署名 ID: $SIGN_IDENTITY"
     elif printf '%s' "$IDENTITIES" | grep -q '"Shotter Dev"'; then
         SIGN_IDENTITY="Shotter Dev"
-        echo "🔏 署名 ID: $SIGN_IDENTITY（旧名の証明書）"
+        echo "🔏 署名 ID: ${SIGN_IDENTITY}（旧名の証明書）"
     else
         echo "🔏 署名 ID: ad-hoc (権限を保持したい場合は tools/create-signing-identity.sh を実行)"
     fi
