@@ -78,6 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--debug-loginitem") {
             DebugSupport.dumpLoginItemStatusAndQuit()
         }
+        if CommandLine.arguments.contains("--debug-live") {
+            DebugSupport.runLiveTranscriptionAndQuit()
+            return
+        }
         if CommandLine.arguments.contains("--debug-transcribe") {
             DebugSupport.runTranscriptionAndQuit()
             return

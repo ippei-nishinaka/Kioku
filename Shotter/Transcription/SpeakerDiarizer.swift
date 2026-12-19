@@ -15,10 +15,10 @@ struct DiarizationOutput: Decodable {
 /// 同梱の補助ツール（Contents/Helpers/shotter-diarize、FluidAudio）を呼んで話者分離する。
 ///
 /// FluidAudio は外部パッケージで macOS 14 以降が必要なため、アプリ本体には組み込まず別のプロセスにしている。
-/// 初回だけモデル（約 30MB）を Hugging Face からダウンロードする。音声そのものはどこにも送らない。
+/// 初回だけモデル（約 280MB）を Hugging Face からダウンロードする。音声そのものはどこにも送らない。
 enum SpeakerDiarizer {
 
-    static let engineName = "FluidAudio（pyannote + WeSpeaker）"
+    static let engineName = "FluidAudio（Sortformer + WeSpeaker）"
 
     static var helperURL: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/shotter-diarize")

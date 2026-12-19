@@ -164,6 +164,7 @@ export SHOTTER_NOTARY_PROFILE="shotter"   # xcrun notarytool store-credentials �
 | `--debug-recording-statusbar <path>` | 収録中のメニューバーの表示を書き出し、メニュー項目を出力する（`--debug-scheduled` で予約中の表示） |
 | `--debug-scheduled-record <作業フォルダ>` | テスト用ウィンドウで、予約→自動開始→自動終了・取り消し・今すぐ開始を確かめる |
 | `--debug-transcribe <動画>` | 文字起こし・話者分離・サマリー作成を通しで行い、結果を出力する |
+| `--debug-live <動画>` | 動画の音声を収録中と同じ速さで収録中の文字起こしに流し、話者を聞き分けた発言を出力する |
 | `--debug-summarize <動画\|--synthetic> [フォルダ]` | 文字起こしからサマリーを作成して出力する（フォルダを渡すと画面を PNG に書き出し、元のファイルは戻す） |
 | `--debug-transcript-ui <動画> <フォルダ>` | 会議の確認パネル・文字起こしウィンドウ・動画エディタを PNG に書き出す |
 | `--debug-meetings` | 今見つかる会議と、マイクが使われているかを出力する |
@@ -245,7 +246,7 @@ Shotter は macOS の「画面収録」の許可が必要です。初回起動�
 | 文字起こし（macOS 26 以降） | Apple SpeechAnalyzer / SpeechTranscriber | Mac の中だけで処理。言語のモデルは初回にシステムが入れる |
 | 文字起こし（macOS 13〜15） | Apple SFSpeechRecognizer（オンデバイス） | 50 秒ずつに分けて認識する。初回に音声認識の許可を求める |
 | 画面の語の読み取り | Apple Vision（VNRecognizeTextRequest） | 変わったフレームだけ最大 90 枚を読む。Mac の中だけで処理 |
-| 話者分離・声紋 | FluidAudio（pyannote の分割 + WeSpeaker の声紋）。話者へのまとめは補助ツール内の階層的クラスタリング | macOS 14 以降。初回にモデル（約 30MB）を Hugging Face から取得 |
+| 話者分離・声紋 | FluidAudio（Sortformer で「いつ・誰が」を決め、WeSpeaker で区間ごとに声紋をとる）。Sortformer が使えないときは pyannote の分割 + 声紋のクラスタリング | macOS 14 以降。初回にモデル（約 280MB）を Hugging Face から取得 |
 | サマリー（重要事項・TODO） | Apple Intelligence（FoundationModels） | macOS 26 以降（Apple Intelligence 対応の Mac）。Mac の中だけで処理 |
 
 1. 動画の音声トラック（Mac の音・マイク）を、それぞれ 16kHz モノラルの WAV に書き出す
@@ -254,7 +255,8 @@ Shotter は macOS の「画面収録」の許可が必要です。初回起動�
 3. それぞれを文字起こしする。エンジンは間の短い発言を 1 つにまとめるので、単語ごとの時刻も受け取る。
    語彙は音声認識にヒントとして渡す（SFSpeechRecognizer は反映する。macOS 26 の SpeechTranscriber は
    反映しないので、7 で直す）
-4. Mac の音を話者分離し、単語ごとに話者を決めて区切り直す（境目は近くの句読点へ寄せる）
+4. Mac の音を話者分離し、単語ごとに話者を決めて区切り直す（境目は近くの句読点へ寄せる）。
+   Sortformer は一度に 4 人までしか聞き分けられないので、5 人以上の会議では別の人が同じ話者にまとまることがある
 5. 話者ごとの声紋を、覚えている声紋（`~/Library/Application Support/Shotter/Voiceprints.json`）と照らし、
    コサイン類似度 0.6 以上なら名前をつける。名前をつけて覚えるとき、その人がいちばん長く続けて話した
    区間から最大 6 秒を `VoiceSamples/<ID>.m4a` に切り出し、声紋の一覧で聞けるようにする
