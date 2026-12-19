@@ -1,13 +1,13 @@
 //
-// Shotter のアプリアイコンを生成する。
+// Kioku のアプリアイコンを生成する。
 // 実行すると build/AppIcon.iconset/ 以下に必要な全サイズの PNG を書き出す。
 //
-// 形はアプリ本体と共有している（Shotter/Support/AppGlyph.swift）ので、合わせてコンパイルする:
+// 形はアプリ本体と共有している（Kioku/Support/AppGlyph.swift）ので、合わせてコンパイルする:
 //
 //   mkdir -p build
-//   swiftc -parse-as-library Shotter/Support/AppGlyph.swift tools/generate-icon.swift -o build/generate-icon
+//   swiftc -parse-as-library Kioku/Support/AppGlyph.swift tools/generate-icon.swift -o build/generate-icon
 //   build/generate-icon build/AppIcon.iconset
-//   iconutil -c icns build/AppIcon.iconset -o Shotter/Resources/AppIcon.icns
+//   iconutil -c icns build/AppIcon.iconset -o Kioku/Resources/AppIcon.icns
 //
 import AppKit
 import CoreGraphics

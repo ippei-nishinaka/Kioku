@@ -1,4 +1,4 @@
-# Shotter
+# Kioku
 
 macOS 用のメニューバー常駐型スクリーンショット注釈アプリ。
 撮影 → 注釈 → コピー／保存 までを、キーボードから手を離さずに完結できます。
@@ -28,7 +28,7 @@ macOS 用のメニューバー常駐型スクリーンショット注釈アプ�
   表示時間やトリムの変更も ⌘Z で取り消せます。
   トリムして MP4（H.264）/ MOV（HEVC）/ GIF（幅・fps を指定）で書き出し、今のコマだけを
   静止画としてコピー・保存・静止画エディタで開くこともできます。
-  `open -a Shotter <動画>` や Finder の「このアプリで開く」で、外の動画（.mov / .mp4 / .m4v）も
+  `open -a Kioku <動画>` や Finder の「このアプリで開く」で、外の動画（.mov / .mp4 / .m4v）も
   履歴へ取り込んで編集できます
 - **会議の自動検出** — Zoom・Microsoft Teams・Google Meet（ブラウザ）の会議が始まると、画面の右上に
   「収録しますか？」を出します。「収録の準備」を押すと、ウィンドウを選ばずに会議のウィンドウで
@@ -50,9 +50,9 @@ macOS 用のメニューバー常駐型スクリーンショット注釈アプ�
   どれも Mac の中だけで処理し、音声や声紋、文字起こしの内容を外へ送りません
   （次の「会議の相談」を自分で使ったときだけは例外です）
 - **会議の相談（Copilot）** — 文字起こしの「相談…」、または収録中に `⌃⇧C`（設定で変更可）で、
-  Shotter の中に Microsoft 365 Copilot を開き、会議の記録と質問を入力欄に入れます。送信と回答を読むのは自分です。
+  Kioku の中に Microsoft 365 Copilot を開き、会議の記録と質問を入力欄に入れます。送信と回答を読むのは自分です。
   収録中は左に文字起こしをリアルタイムで表示し（macOS 26 以降）、話者も分けます。
-  **入力欄に入れた会議の記録は、送信すると Microsoft（Copilot）に送られます。** ログイン情報は Shotter には保存しません
+  **入力欄に入れた会議の記録は、送信すると Microsoft（Copilot）に送られます。** ログイン情報は Kioku には保存しません
 - **12 種類の注釈ツール** — 矢印 / 四角（枠・塗り）/ 円 / 線 / フリーハンド / ハイライト /
   テキスト / モザイク・ぼかし / 強調 / ナンバリング、そして描いたものを編集する編集ツール
 - **撮影後のサムネイル** — クリップボードに入れつつ画面隅に 10 秒表示。クリックで注釈エディタへ
@@ -74,14 +74,14 @@ Apple Silicon / Intel 両対応（universal binary）です。
 
 ## インストール
 
-[Releases](https://github.com/ippei-nishinaka/Shotter/releases) から `Shotter-*.zip` をダウンロードして、
-展開した `Shotter.app` を「アプリケーション」フォルダへ移動してください。
+[Releases](https://github.com/ippei-nishinaka/Kioku/releases) から `Kioku-*.zip` をダウンロードして、
+展開した `Kioku.app` を「アプリケーション」フォルダへ移動してください。
 
 **このアプリは Apple の公証（notarization）を受けていません。**
 そのままでは macOS に起動を止められるので、ターミナルで次を 1 回だけ実行してください。
 
 ```
-xattr -dr com.apple.quarantine /Applications/Shotter.app
+xattr -dr com.apple.quarantine /Applications/Kioku.app
 ```
 
 ターミナルを使いたくない場合は、一度アプリを開こうとしたあとに
@@ -89,6 +89,16 @@ xattr -dr com.apple.quarantine /Applications/Shotter.app
 
 > 公証には Apple Developer Program（年 99 ドル）が必要なため、現状は見送っています。
 > 中身が気になる場合は、下記の手順でソースから自分でビルドしてください。
+
+### 旧名 Shotter から移る場合
+
+Kioku は以前「Shotter」という名前でした。Kioku を初めて起動すると、Shotter のデータを一度だけ引き継ぎます。
+
+- 設定、履歴（`~/Library/Application Support/Shotter`）、声紋、`~/Movies/Shotter` の動画、
+  Copilot のログイン状態、ログイン時の自動起動を Kioku 側へ移します
+- Shotter が起動中なら、終了してよいかを聞いてから引き継ぎます
+- 画面収録とマイクの許可は macOS がアプリごとに管理しているため、引き継げません。もう一度許可してください
+- 引き継いだあとは `/Applications/Shotter.app` を削除してかまいません
 
 ## ビルドと起動
 
@@ -104,9 +114,9 @@ xattr -dr com.apple.quarantine /Applications/Shotter.app
 | `./build.sh dist` | 配布用の universal binary を作って `dist/` に zip で出力 |
 | `./build.sh clean` | `build/` と `dist/` を削除 |
 
-話者分離の補助ツール（`tools/ShotterDiarizer`、SwiftPM パッケージ）もいっしょにビルドして
-`Shotter.app/Contents/Helpers/` に入れます。初回は FluidAudio の取得とビルドに数分かかり、ネットワークが必要です。
-`SHOTTER_SKIP_DIARIZER=1 ./build.sh` とすれば作りません（文字起こしはできますが、話者分離はできなくなります）。
+話者分離の補助ツール（`tools/KiokuDiarizer`、SwiftPM パッケージ）もいっしょにビルドして
+`Kioku.app/Contents/Helpers/` に入れます。初回は FluidAudio の取得とビルドに数分かかり、ネットワークが必要です。
+`KIOKU_SKIP_DIARIZER=1 ./build.sh` とすれば作りません（文字起こしはできますが、話者分離はできなくなります）。
 
 ### 公証まで行う場合
 
@@ -114,8 +124,8 @@ Apple Developer Program に入っている場合は、環境変数を渡すと `
 チケットの添付までまとめて実行します。
 
 ```
-export SHOTTER_DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)"
-export SHOTTER_NOTARY_PROFILE="shotter"   # xcrun notarytool store-credentials で作成
+export KIOKU_DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)"
+export KIOKU_NOTARY_PROFILE="kioku"   # xcrun notarytool store-credentials で作成
 ./build.sh dist
 ```
 
@@ -146,8 +156,9 @@ export SHOTTER_NOTARY_PROFILE="shotter"   # xcrun notarytool store-credentials �
 | `--debug-apply-check` | オプションの変更が注釈へ反映されるかを自動で検証する |
 | `--debug-history <path>` | 日付を遡らせたダミーで保持期間の削除を検証する |
 | `--debug-history-exports <path>` | 履歴から書き出したファイルが、削除でゴミ箱へ移り、期限切れの自動削除では残るかを検証する（一時フォルダで行う） |
+| `--debug-migration` | 旧名 Shotter の設定・履歴・ログイン項目を Kioku へ引き継げるかを検証する（一時フォルダで行う） |
 | `--debug-history-window <path>` | ダミー入りの履歴ウィンドウを書き出す |
-| `--debug-about` | 「Shotter について」を開く |
+| `--debug-about` | 「Kioku について」を開く |
 | `--debug-dump-canvas <path>` | 表示内容を PNG に書き出して終了する |
 | `--debug-encode-bitrate <秒数> [画質]` | 合成した画面を実際にエンコードし、ビットレートと 8 時間あたりのサイズを出力する |
 | `--debug-record <秒数> [アプリ名]` | 一番手前（またはそのアプリ）のウィンドウを今の設定で収録し、トラックや音量を出力する |
@@ -172,15 +183,15 @@ export SHOTTER_NOTARY_PROFILE="shotter"   # xcrun notarytool store-credentials �
 | `--debug-record-resize <フォルダ>` | テスト用ウィンドウを収録しながら大きさを変え、前後のコマを PNG に書き出す（`--on-retina` / `--debug-quality high` も可） |
 
 ```
-build/Shotter.app/Contents/MacOS/Shotter --debug-editor --debug-samples
+build/Kioku.app/Contents/MacOS/Kioku --debug-editor --debug-samples
 ```
 
-成果物は `build/Shotter.app` に出力されます。
+成果物は `build/Kioku.app` に出力されます。
 
 ## 構成
 
 ```
-Shotter/
+Kioku/
   App/         アプリのエントリポイントと AppDelegate
   MenuBar/     メニューバー常駐（NSStatusItem）まわり
   Capture/     ScreenCaptureKit による撮影と範囲選択オーバーレイ
@@ -198,12 +209,12 @@ Shotter/
   Support/     座標変換・クリップボード・設定・書き出しなどのユーティリティ
   Resources/   Info.plist
 build.sh       Xcode なしで .app を組み立てるビルドスクリプト
-tools/         開発用スクリプトと、話者分離の補助ツール（ShotterDiarizer）
+tools/         開発用スクリプトと、話者分離の補助ツール（KiokuDiarizer）
 ```
 
 ## 画面収録の権限について
 
-Shotter は macOS の「画面収録」の許可が必要です。初回起動時に案内ウィンドウが出るので、
+Kioku は macOS の「画面収録」の許可が必要です。初回起動時に案内ウィンドウが出るので、
 そこから システム設定 > プライバシーとセキュリティ > 画面収録 で有効にしてください。
 許可を反映するにはアプリの再起動が必要ですが、案内ウィンドウのボタンから再起動できます。
 
@@ -215,6 +226,8 @@ Shotter は macOS の「画面収録」の許可が必要です。初回起動�
 ```
 ./tools/create-signing-identity.sh
 ```
+
+旧名のころに作った証明書「Shotter Dev」がキーチェーンにあれば、作り直さなくてもそのまま使います。
 
 ## 実装ステータス
 
@@ -257,7 +270,7 @@ Shotter は macOS の「画面収録」の許可が必要です。初回起動�
    反映しないので、7 で直す）
 4. Mac の音を話者分離し、単語ごとに話者を決めて区切り直す（境目は近くの句読点へ寄せる）。
    Sortformer は一度に 4 人までしか聞き分けられないので、5 人以上の会議では別の人が同じ話者にまとまることがある
-5. 話者ごとの声紋を、覚えている声紋（`~/Library/Application Support/Shotter/Voiceprints.json`）と照らし、
+5. 話者ごとの声紋を、覚えている声紋（`~/Library/Application Support/Kioku/Voiceprints.json`）と照らし、
    コサイン類似度 0.6 以上なら名前をつける。名前をつけて覚えるとき、その人がいちばん長く続けて話した
    区間から最大 6 秒を `VoiceSamples/<ID>.m4a` に切り出し、声紋の一覧で聞けるようにする
 6. マイクの発言のうち、相手の発言と同じ時刻でほぼ同じ言葉の部分（スピーカーの音を拾っただけのもの）を捨てる
@@ -289,22 +302,22 @@ macOS の通知センターは公証していないアプリだと出ないこ�
 ## 外部ファイルを開く
 
 BetterTouchTool など他のアプリで撮ったスクリーンショットも、ファイルとして渡せば
-Shotter の注釈エディタで開けます。
+Kioku の注釈エディタで開けます。
 
 ```
-open -a Shotter <画像ファイルのパス>
+open -a Kioku <画像ファイルのパス>
 ```
 
 PNG / JPEG に対応しています。開いた画像は撮影したときと同じく履歴にも残ります。
 
 BTT の「Take Screenshot」アクションでファイル保存したあと、続けて
 ターミナルコマンドの実行アクションで上記の `open` コマンドを叩けば、
-撮影 → Shotter で注釈編集、までを自動化できます。ファイル名を `{datetime}` や
+撮影 → Kioku で注釈編集、までを自動化できます。ファイル名を `{datetime}` や
 `{random}` などの変数付きにしている場合は、保存先ディレクトリの中で一番新しい
 ファイルを開くようにすると確実です。
 
 ```
-open -a Shotter "$(ls -t ~/Pictures/Screenshot_*.png | head -n1)"
+open -a Kioku "$(ls -t ~/Pictures/Screenshot_*.png | head -n1)"
 ```
 
 ## 影を付ける
@@ -360,7 +373,7 @@ open -a Shotter "$(ls -t ~/Pictures/Screenshot_*.png | head -n1)"
 右上の検索欄（⌘F）で、名前・撮った日付（`12/15`、`12月15日` など）・文字起こしの中身から探せます。
 空白で区切ると、すべての語を含むものに絞り込みます。文字起こしの中身で見つかったときは、その発言も添えて出します。
 
-- 保存先は `~/Library/Application Support/Shotter/History/`（PNG）
+- 保存先は `~/Library/Application Support/Kioku/History/`（PNG）
 - **既定の保持期間は 2 週間**で、過ぎたものは**ディスクからファイルごと削除**されます
 - 削除は起動時と、設定で保持期間を変更したとき、および起動中は 1 時間ごとに実行されます
 - 保持期間は 設定 > 履歴 で変更できます（保存しない / 3日 / 1週間 / 2週間 / 1か月 / 自動削除しない）
@@ -377,8 +390,8 @@ Vision の `VNRecognizeTextRequest` を使い、**日本語と英語**を認識�
 
 ## 自動起動
 
-設定 > 起動 > 「Mac の起動時に Shotter を自動起動する」で有効にできます。
-`~/Library/LaunchAgents/com.ippei.Shotter.launchatlogin.plist` を作る方式です
+設定 > 起動 > 「Mac の起動時に Kioku を自動起動する」で有効にできます。
+`~/Library/LaunchAgents/com.ippei.Kioku.launchatlogin.plist` を作る方式です
 （`SMAppService` は自己署名ビルドでは使えないため）。
 **アプリを別の場所へ移動したら、設定画面の「今の場所に更新」を押してください。**
 
@@ -400,7 +413,7 @@ macOS 標準のスクリーンショット（⌘⇧3 / 4 / 5）と競合しな�
 ショートカットは**英語名の頭文字**です。ツールバーのアイコンにマウスを乗せると、
 できることとショートカットが**即座に**ツールチップで出ます
 （SwiftUI 標準の `.help()` は表示まで約 1 秒かかり、無効状態のボタンでは出ないため、
-[InstantTooltip.swift](Shotter/Editor/InstantTooltip.swift) で自前実装しています）。
+[InstantTooltip.swift](Kioku/Editor/InstantTooltip.swift) で自前実装しています）。
 
 | キー | ツール | 英語名 |
 | --- | --- | --- |
@@ -434,7 +447,7 @@ Shift を押しながらドラッグすると、線・矢印は 45 度刻み、�
 ## エディタのメニュー
 
 注釈エディタのツールバー右端の **≡** から、履歴・設定・アプリ情報を開けます。
-「Shotter について」ではバージョン、リポジトリの URL、MIT ライセンスの全文を確認できます。
+「Kioku について」ではバージョン、リポジトリの URL、MIT ライセンスの全文を確認できます。
 
 ## ライセンス
 
@@ -451,6 +464,6 @@ git tag v0.1.0 && git push origin v0.1.0
 
 ## 補足
 
-- バンドル ID は `com.ippei.Shotter` です。フォークして自分用に使う場合は
-  [Info.plist](Shotter/Resources/Info.plist) と [build.sh](build.sh) の署名まわりを書き換えてください
+- バンドル ID は `com.ippei.Kioku` です。フォークして自分用に使う場合は
+  [Info.plist](Kioku/Resources/Info.plist) と [build.sh](build.sh) の署名まわりを書き換えてください
 - UI とドキュメントは日本語のみです
