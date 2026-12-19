@@ -257,6 +257,10 @@ final class SettingsModel: ObservableObject {
         didSet { Preferences.summarizesTranscript = summarizesTranscript }
     }
 
+    @Published var translatesEnglish: Bool {
+        didSet { Preferences.translatesEnglish = translatesEnglish }
+    }
+
     @Published var usesScreenVocabulary: Bool {
         didSet { Preferences.usesScreenVocabulary = usesScreenVocabulary }
     }
@@ -342,6 +346,7 @@ final class SettingsModel: ObservableObject {
         autoTranscription = Preferences.autoTranscription
         transcriptionLanguage = Preferences.transcriptionLanguage
         summarizesTranscript = Preferences.summarizesTranscript
+        translatesEnglish = Preferences.translatesEnglish
         usesScreenVocabulary = Preferences.usesScreenVocabulary
         separatesSpeakers = Preferences.separatesSpeakers
         ownSpeakerName = Preferences.ownSpeakerName
@@ -392,6 +397,7 @@ final class SettingsModel: ObservableObject {
         autoTranscription = .meetings
         transcriptionLanguage = .default
         summarizesTranscript = true
+        translatesEnglish = true
         usesScreenVocabulary = true
         separatesSpeakers = true
         copilotURL = Preferences.defaultCopilotURL
@@ -781,6 +787,12 @@ struct SettingsView: View {
                     ForEach(TranscriptionLanguage.allCases) { language in
                         Text(language.title).tag(language)
                     }
+                }
+                Toggle("英語の発言に日本語訳をつける（日英併記）", isOn: $model.translatesEnglish)
+                if model.translatesEnglish, let reason = TranscriptTranslator.unavailableReason {
+                    Label(reason, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
                 Toggle("画面に映った語（名前・用語）を聞き取りのヒントにする", isOn: $model.usesScreenVocabulary)
                 Toggle("重要事項と TODO のサマリーを作成する", isOn: $model.summarizesTranscript)

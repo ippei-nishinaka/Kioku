@@ -2,6 +2,9 @@ import AppKit
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(Translation) && compiler(>=6.2)
+import Translation
+#endif
 
 /// 文字起こしのウィンドウの中身。
 @MainActor
@@ -76,7 +79,10 @@ final class TranscriptViewModel: ObservableObject {
         let terms = searchTerms
         return turns.filter { turn in
             (speakerFilter.isEmpty || speakerFilter.contains(turn.speakerKey))
-                && terms.allSatisfy { Self.range(of: $0, in: turn.text, from: turn.text.startIndex) != nil }
+                && terms.allSatisfy { term in
+                    // 英語の発言は、日本語訳でも探せる。
+                    [turn.text, turn.translation ?? ""].contains { Self.range(of: term, in: $0, from: $0.startIndex) != nil }
+                }
         }
     }
 
@@ -149,6 +155,43 @@ final class TranscriptViewModel: ObservableObject {
         }
         save(transcript)
     }
+
+    // MARK: 日本語訳（Issue #33）
+
+    /// まだ訳のない英語の発言があるか。
+    var needsTranslation: Bool {
+        guard !isLive, let transcript, TranscriptTranslator.unavailableReason == nil else { return false }
+        return !TranscriptTranslator.pendingIndices(in: transcript).isEmpty
+    }
+
+    @Published private(set) var isTranslating = false
+
+    #if canImport(Translation) && compiler(>=6.2)
+    @available(macOS 26, *)
+    func translate(using session: TranslationSession) async {
+        guard !isLive, var transcript, !isTranslating else { return }
+        isTranslating = true
+        defer { isTranslating = false }
+        do {
+            let count = try await TranscriptTranslator.translate(&transcript, using: session)
+            // 訳している間に話者の名前などが変わっていたら、そちらに訳だけを重ねる。
+            if var latest = self.transcript {
+                let translations = Dictionary(uniqueKeysWithValues: transcript.segments.compactMap { segment in
+                    segment.translation.map { (segment.id, $0) }
+                })
+                for index in latest.segments.indices where latest.segments[index].translation == nil {
+                    latest.segments[index].translation = translations[latest.segments[index].id]
+                }
+                save(latest)
+            }
+            HUDPresenter.show("\(count) 件の英語の発言を訳しました", symbolName: "character.bubble.fill")
+        } catch is CancellationError {
+            return
+        } catch {
+            AlertPresenter.showError(error, title: "英語の発言を訳せませんでした")
+        }
+    }
+    #endif
 
     private func save(_ transcript: Transcript) {
         self.transcript = transcript
@@ -266,6 +309,9 @@ struct TranscriptView: View {
                         Label("書き出す", systemImage: "square.and.arrow.up")
                     }
                     .fixedSize()
+                    if model.needsTranslation {
+                        TranslateButton(model: model)
+                    }
                     if !model.isLive {
                         Button {
                             confirmsRedo = true
@@ -712,6 +758,21 @@ struct TranscriptView: View {
                                 .font(.system(size: 13))
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
+                            if let translation = turn.translation {
+                                // 日英併記。英語の下に日本語訳を小さく出す。
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Text("訳")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 3)
+                                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.5)))
+                                    Text(model.searchTerms.isEmpty ? AttributedString(translation) : model.highlighted(translation))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                         }
                         Spacer(minLength: 0)
                     }
@@ -733,6 +794,45 @@ struct TranscriptView: View {
         }
     }
 }
+
+/// 「英語に訳をつける」ボタン。翻訳の言語データが入っていなければ、ダウンロードの確認を出してから訳す。
+private struct TranslateButton: View {
+    @ObservedObject var model: TranscriptViewModel
+
+    var body: some View {
+        #if canImport(Translation) && compiler(>=6.2)
+        if #available(macOS 26, *) {
+            TranslateButtonBody(model: model)
+        }
+        #endif
+    }
+}
+
+#if canImport(Translation) && compiler(>=6.2)
+@available(macOS 26, *)
+private struct TranslateButtonBody: View {
+    @ObservedObject var model: TranscriptViewModel
+    @State private var configuration: TranslationSession.Configuration?
+
+    var body: some View {
+        Button {
+            if configuration == nil {
+                configuration = .init(source: TranscriptTranslator.source, target: TranscriptTranslator.target)
+            } else {
+                configuration?.invalidate()
+            }
+        } label: {
+            Label(model.isTranslating ? "訳しています…" : "和訳", systemImage: "character.bubble")
+        }
+        .fixedSize()
+        .disabled(model.isTranslating)
+        .help("英語の発言に日本語訳をつける（初回は翻訳用の言語データのダウンロードを確認します）")
+        .translationTask(configuration) { session in
+            await model.translate(using: session)
+        }
+    }
+}
+#endif
 
 /// 文字起こしのウィンドウ。動画ごとに 1 つ。
 @MainActor
