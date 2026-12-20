@@ -691,7 +691,10 @@ final class HistoryStore: ObservableObject {
 
     private static func searchableText(of transcript: Transcript) -> String {
         let names = transcript.speakers.map(\.name).joined(separator: " ")
-        let lines = transcript.groupedTurns().map { "\(transcript.speakerName(for: $0.speakerKey))：\($0.text)" }
+        // 英語の発言は、日本語訳でも見つかるようにする。
+        let lines = transcript.groupedTurns().map { turn in
+            "\(transcript.speakerName(for: turn.speakerKey))：\(turn.text)" + (turn.translation.map { "（\($0)）" } ?? "")
+        }
         return ([names] + lines).joined(separator: "\n")
     }
 

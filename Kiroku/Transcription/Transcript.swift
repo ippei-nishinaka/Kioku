@@ -2,18 +2,31 @@ import Foundation
 
 /// 文字起こしの言語。
 enum TranscriptionLanguage: String, CaseIterable, Identifiable {
+    /// 日本語の会議に英語がまじる（Issue #34）。日本語と英語のモデルを同時に動かし、英語の部分を差し込む。
+    case japaneseAndEnglish = "ja-JP+en-US"
     case japanese = "ja-JP"
     case english = "en-US"
 
-    static let `default` = TranscriptionLanguage.japanese
+    static let `default` = TranscriptionLanguage.japaneseAndEnglish
 
     var id: String { rawValue }
-    var locale: Locale { Locale(identifier: rawValue) }
+    /// 主に聞き取る言語。
+    var locale: Locale {
+        switch self {
+        case .japaneseAndEnglish, .japanese: return Locale(identifier: "ja-JP")
+        case .english:                       return Locale(identifier: "en-US")
+        }
+    }
+    /// 主の言語と並べて聞き取る言語（自信をもって聞き取れた部分だけ差し込む）。
+    var secondaryLocale: Locale? {
+        self == .japaneseAndEnglish ? Locale(identifier: "en-US") : nil
+    }
 
     var title: String {
         switch self {
-        case .japanese: return "日本語"
-        case .english:  return "英語"
+        case .japaneseAndEnglish: return "日本語と英語（自動で聞き分け）"
+        case .japanese:           return "日本語のみ"
+        case .english:            return "英語のみ"
         }
     }
 }
@@ -59,6 +72,28 @@ struct Transcript: Codable, Equatable {
         var end: Double
         var speakerKey: String
         var text: String
+        /// 英語の発言の日本語訳（Issue #33。訳していなければ nil）。
+        var translation: String? = nil
+
+        /// 英語の発言か（日本語の文字を含まず、英字の語が 2 つ以上ある）。訳をつける対象。
+        var isEnglish: Bool { Transcript.isEnglish(text) }
+    }
+
+    /// 英語の文か。日本語の文字（かな・漢字）を 1 つでも含むものは日本語として扱う。
+    static func isEnglish(_ text: String) -> Bool {
+        var words = 0
+        var inWord = false
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xFF66...0xFF9F:
+                return false
+            default:
+                let isLetter = scalar.isASCII && scalar.properties.isAlphabetic
+                if isLetter && !inWord { words += 1 }
+                inWord = isLetter || (inWord && scalar == "'")
+            }
+        }
+        return words >= 2
     }
 
     /// 話者分離が聞き分けた、ある話者の声の時間（相手側のトラック）。
@@ -141,6 +176,7 @@ struct Transcript: Codable, Equatable {
             }
             let body = groupedTurns().map { turn in
                 "[\(Self.clock(turn.start))] \(speakerName(for: turn.speakerKey)): \(turn.text)"
+                    + (turn.translation.map { "\n　（訳）\($0)" } ?? "")
             }.joined(separator: "\n")
             if !body.isEmpty || sections.isEmpty {
                 sections.append(body)
@@ -168,7 +204,10 @@ struct Transcript: Codable, Equatable {
             }
             for turn in groupedTurns() {
                 lines.append("**\(speakerName(for: turn.speakerKey))** \(Self.clock(turn.start))  ")
-                lines.append(turn.text)
+                lines.append(turn.text + (turn.translation != nil ? "  " : ""))
+                if let translation = turn.translation {
+                    lines.append("（訳）\(translation)")
+                }
                 lines.append("")
             }
             return lines.joined(separator: "\n")
@@ -177,6 +216,7 @@ struct Transcript: Codable, Equatable {
             return segments.enumerated().map { index, segment in
                 "\(index + 1)\n\(Self.srtTime(segment.start)) --> \(Self.srtTime(segment.end))\n"
                     + "\(speakerName(for: segment.speakerKey)): \(segment.text)\n"
+                    + (segment.translation.map { "\($0)\n" } ?? "")
             }.joined(separator: "\n")
         }
     }
@@ -191,6 +231,8 @@ struct Transcript: Codable, Equatable {
         var text: String
         /// まとめた区切りの id。話者の付け替えに使う。
         var segmentIDs: [UUID]
+        /// 英語の発言の日本語訳。
+        var translation: String? = nil
     }
 
     /// 同じ人が続けて話している区切りを 1 つにまとめる（読みやすさのため。字幕では使わない）。
@@ -201,15 +243,21 @@ struct Transcript: Codable, Equatable {
             // 話者分離が 1 人を 2 人に分けてしまい、同じ名前をつけ直した場合もまとめる。
             if let mergingGap, var last = turns.last,
                speakerName(for: last.speakerKey) == speakerName(for: segment.speakerKey),
-               segment.start - last.end < mergingGap {
+               segment.start - last.end < mergingGap,
+               // 日英併記を読みやすくするため、英語と日本語の区切りはまとめない。
+               Transcript.isEnglish(last.text) == segment.isEnglish {
                 last.end = max(last.end, segment.end)
                 last.text += Self.joiner(between: last.text, and: segment.text) + segment.text
                 last.segmentIDs.append(segment.id)
+                if let translation = segment.translation {
+                    last.translation = (last.translation.map { $0 + " " } ?? "") + translation
+                }
                 turns[turns.count - 1] = last
             } else {
                 turns.append(Turn(
                     id: segment.id, start: segment.start, end: segment.end,
-                    speakerKey: segment.speakerKey, text: segment.text, segmentIDs: [segment.id]
+                    speakerKey: segment.speakerKey, text: segment.text, segmentIDs: [segment.id],
+                    translation: segment.translation
                 ))
             }
         }

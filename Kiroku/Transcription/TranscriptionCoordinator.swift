@@ -249,6 +249,22 @@ final class TranscriptionCoordinator: ObservableObject {
             }
         }
 
+        // 英語の発言に日本語訳をつける（Issue #33）。翻訳の言語データが入っていなければ、
+        // 文字起こしの画面の「英語に訳をつける」から入れてもらう（ダウンロードの確認は画面がないと出せない）。
+        #if canImport(Translation) && compiler(>=6.2)
+        if #available(macOS 26, *), Preferences.translatesEnglish, !TranscriptTranslator.pendingIndices(in: transcript).isEmpty {
+            try Task.checkCancellation()
+            update(url, phase: "英語の発言を訳しています", progress: 0.88)
+            do {
+                _ = try await TranscriptTranslator.translateIfInstalled(&transcript)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                transcript.notes.append("英語の発言を訳せませんでした。\(error.localizedDescription)")
+            }
+        }
+        #endif
+
         if Preferences.summarizesTranscript, !transcript.segments.isEmpty, TranscriptSummarizer.isAvailable {
             try Task.checkCancellation()
             update(url, phase: "サマリーを作っています", progress: 0.90)

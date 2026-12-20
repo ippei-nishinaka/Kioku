@@ -30,9 +30,10 @@ final class LiveTranscriber: ObservableObject {
     /// 収録を始めた時刻。
     private(set) var startDate: Date?
 
-    private var finals: [(isMe: Bool, phrase: RecognizedPhrase)] = []
-    private var volatileMe: RecognizedPhrase?
-    private var volatileOther: RecognizedPhrase?
+    /// 話し終えた発言。`isSecondary` は 2 つめの言語（日本語と英語のときの英語）の結果。
+    private var finals: [(isMe: Bool, isSecondary: Bool, phrase: RecognizedPhrase)] = []
+    /// 話している途中の発言。key は (isMe, isSecondary)。
+    private var volatiles: [LiveStream: RecognizedPhrase] = [:]
     private var pipeline: AnyObject?
     /// 画面でつけた話者の名前。
     private var speakerNames: [String: String] = [:]
@@ -71,8 +72,7 @@ final class LiveTranscriber: ObservableObject {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
             finals = []
-            volatileMe = nil
-            volatileOther = nil
+            volatiles = [:]
             speakerNames = [:]
             autoNames = [:]
             voiceprintIDs = [:]
@@ -85,8 +85,9 @@ final class LiveTranscriber: ObservableObject {
             transcript = Self.emptyTranscript()
 
             let archive = LiveAudioArchive()
-            let pipeline = LivePipeline(locale: Preferences.transcriptionLanguage.locale, archive: archive) { [weak self] isMe, phrase, isFinal in
-                Task { @MainActor in self?.receive(isMe: isMe, phrase: phrase, isFinal: isFinal) }
+            let language = Preferences.transcriptionLanguage
+            let pipeline = LivePipeline(locale: language.locale, secondaryLocale: language.secondaryLocale, archive: archive) { [weak self] stream, phrase, isFinal in
+                Task { @MainActor in self?.receive(stream, phrase: phrase, isFinal: isFinal) }
             } onFailure: { [weak self] message in
                 Task { @MainActor in self?.failure = message }
             }
@@ -191,23 +192,31 @@ final class LiveTranscriber: ObservableObject {
         rebuild()
     }
 
-    private func receive(isMe: Bool, phrase: RecognizedPhrase, isFinal: Bool) {
+    private func receive(_ stream: LiveStream, phrase: RecognizedPhrase, isFinal: Bool) {
         if isFinal {
-            finals.append((isMe, phrase))
-            if isMe { volatileMe = nil } else { volatileOther = nil }
-        } else if isMe {
-            volatileMe = phrase
+            finals.append((stream.isMe, stream.isSecondary, phrase))
+            volatiles[stream] = nil
         } else {
-            volatileOther = phrase
+            volatiles[stream] = phrase
         }
         rebuild()
     }
 
+    /// その音声（自分・相手）の発言。2 つめの言語があれば、自信のある部分を差し込む（収録後と同じ）。
+    private func phrases(isMe: Bool) -> [RecognizedPhrase] {
+        func collect(_ isSecondary: Bool) -> [RecognizedPhrase] {
+            var result = finals.filter { $0.isMe == isMe && $0.isSecondary == isSecondary }.map(\.phrase)
+            if let volatile = volatiles[LiveStream(isMe: isMe, isSecondary: isSecondary)] { result.append(volatile) }
+            return result
+        }
+        let primary = collect(false)
+        let secondary = collect(true)
+        return secondary.isEmpty ? primary : BilingualMerger.merge(primary: primary, secondary: secondary)
+    }
+
     private func rebuild() {
-        var mine = finals.filter(\.isMe).map(\.phrase)
-        var others = finals.filter { !$0.isMe }.map(\.phrase)
-        if let volatileMe { mine.append(volatileMe) }
-        if let volatileOther { others.append(volatileOther) }
+        let mine = phrases(isMe: true)
+        let others = phrases(isMe: false)
 
         // 収録後の文字起こしと同じ組み立て。話している途中の発言は、最後の区切りとして伸びていく。
         // 話者分離の結果がまだなければ、相手の発言は「相手」ひとまとめになる。
@@ -235,6 +244,12 @@ final class LiveTranscriber: ObservableObject {
     }
 }
 
+/// 収録中の文字起こしの流れ（自分・相手 × 主の言語・2 つめの言語）。
+struct LiveStream: Hashable, Sendable {
+    var isMe: Bool
+    var isSecondary: Bool
+}
+
 // MARK: - 音声の処理（macOS 26 以降）
 
 #if compiler(>=6.2)
@@ -255,7 +270,7 @@ private final class LiveOrigin: @unchecked Sendable {
 @available(macOS 26, *)
 final class LivePipeline: @unchecked Sendable {
 
-    typealias PhraseHandler = @Sendable (_ isMe: Bool, _ phrase: RecognizedPhrase, _ isFinal: Bool) -> Void
+    typealias PhraseHandler = @Sendable (_ stream: LiveStream, _ phrase: RecognizedPhrase, _ isFinal: Bool) -> Void
 
     private let me: LiveSource
     private let other: LiveSource
@@ -263,10 +278,14 @@ final class LivePipeline: @unchecked Sendable {
     private let onFailure: @Sendable (String) -> Void
     private var tasks: [Task<Void, Never>] = []
 
-    init(locale: Locale, archive: LiveAudioArchive, onPhrase: @escaping PhraseHandler, onFailure: @escaping @Sendable (String) -> Void) {
+    init(locale: Locale, secondaryLocale: Locale?, archive: LiveAudioArchive, onPhrase: @escaping PhraseHandler, onFailure: @escaping @Sendable (String) -> Void) {
         let origin = LiveOrigin()
-        me = LiveSource(locale: locale, origin: origin) { onPhrase(true, $0, $1) }
-        other = LiveSource(locale: locale, origin: origin, archive: archive) { onPhrase(false, $0, $1) }
+        me = LiveSource(locale: locale, secondaryLocale: secondaryLocale, origin: origin) {
+            onPhrase(LiveStream(isMe: true, isSecondary: $2), $0, $1)
+        }
+        other = LiveSource(locale: locale, secondaryLocale: secondaryLocale, origin: origin, archive: archive) {
+            onPhrase(LiveStream(isMe: false, isSecondary: $2), $0, $1)
+        }
         self.onFailure = onFailure
     }
 
@@ -304,12 +323,13 @@ final class LivePipeline: @unchecked Sendable {
 private final class LiveSource: @unchecked Sendable {
 
     private let locale: Locale
+    private let secondaryLocale: Locale?
     private let archive: LiveAudioArchive?
     private let origin: LiveOrigin
-    private let onPhrase: @Sendable (RecognizedPhrase, Bool) -> Void
+    /// (発言, 話し終えたか, 2 つめの言語の結果か)
+    private let onPhrase: @Sendable (RecognizedPhrase, Bool, Bool) -> Void
 
-    private let transcriber: SpeechTranscriber
-    private let analyzer: SpeechAnalyzer
+    private var analyzer: SpeechAnalyzer?
     private let input: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
 
@@ -324,50 +344,58 @@ private final class LiveSource: @unchecked Sendable {
     /// 準備ができるまでためておく音声の上限（これを超えた分は捨てる）。
     private static let pendingLimit = 8_000
 
-    init(locale: Locale, origin: LiveOrigin, archive: LiveAudioArchive? = nil, onPhrase: @escaping @Sendable (RecognizedPhrase, Bool) -> Void) {
+    init(locale: Locale, secondaryLocale: Locale?, origin: LiveOrigin, archive: LiveAudioArchive? = nil, onPhrase: @escaping @Sendable (RecognizedPhrase, Bool, Bool) -> Void) {
         self.archive = archive
         self.locale = locale
+        self.secondaryLocale = secondaryLocale
         self.origin = origin
         self.onPhrase = onPhrase
-        transcriber = SpeechTranscriber(
-            locale: locale,
-            transcriptionOptions: [],
-            // 途中の結果をすぐ出し（volatile）、精度より速さを優先する（fast）。表示の遅れを減らすため。
-            reportingOptions: [.volatileResults, .fastResults],
-            attributeOptions: [.audioTimeRange]
-        )
-        analyzer = SpeechAnalyzer(modules: [transcriber])
         (input, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
     }
 
     func prepare() async throws {
-        guard await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil else {
-            throw TranscriptionError.unsupportedLanguage(locale.identifier)
+        // 途中の結果をすぐ出し（volatile）、精度より速さを優先する（fast）。表示の遅れを減らすため。
+        let options: Set<SpeechTranscriber.ReportingOption> = [.volatileResults, .fastResults]
+        let transcriber = try await ModernSpeechEngine.makeTranscriber(locale, reportingOptions: options)
+        // 2 つめの言語（日本語の会議にまじる英語）も同じ音声で聞き取り、自信のある部分を差し込む。
+        var secondary: SpeechTranscriber?
+        if let secondaryLocale {
+            secondary = try await ModernSpeechEngine.makeTranscriber(secondaryLocale, reportingOptions: options)
         }
+        let modules = [transcriber] + (secondary.map { [$0] } ?? [])
         // 言語のモデルが入っていなければ入れる（初回だけ）。
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: modules) {
             try await request.downloadAndInstall()
         }
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else {
             throw TranscriptionError.recognizerUnavailable
         }
 
-        let transcriber = transcriber
         let onPhrase = onPhrase
+        func listen(_ transcriber: SpeechTranscriber, isSecondary: Bool) -> Task<Void, Never> {
+            Task {
+                do {
+                    for try await result in transcriber.results {
+                        let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let start = result.range.start.seconds
+                        let end = CMTimeRangeGetEnd(result.range).seconds
+                        guard !text.isEmpty, start.isFinite, end.isFinite else { continue }
+                        // 単語ごとの時刻も渡す。話者の切り替わりを単語の単位で見るため。
+                        let tokens = ModernSpeechEngine.tokens(of: result.text)
+                        onPhrase(RecognizedPhrase(start: start, end: end, text: text, tokens: tokens), result.isFinal, isSecondary)
+                    }
+                } catch {}
+            }
+        }
+        let primaryResults = listen(transcriber, isSecondary: false)
+        let secondaryResults = secondary.map { listen($0, isSecondary: true) }
         results = Task {
-            do {
-                for try await result in transcriber.results {
-                    let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                    let start = result.range.start.seconds
-                    let end = CMTimeRangeGetEnd(result.range).seconds
-                    guard !text.isEmpty, start.isFinite, end.isFinite else { continue }
-                    // 単語ごとの時刻も渡す。話者の切り替わりを単語の単位で見るため。
-                    let tokens = ModernSpeechEngine.tokens(of: result.text)
-                    onPhrase(RecognizedPhrase(start: start, end: end, text: text, tokens: tokens), result.isFinal)
-                }
-            } catch {}
+            await primaryResults.value
+            if let secondaryResults { await secondaryResults.value }
         }
 
+        let analyzer = SpeechAnalyzer(modules: modules)
+        lock.withLock { self.analyzer = analyzer }
         try await analyzer.start(inputSequence: input)
 
         activate(format)
@@ -396,7 +424,8 @@ private final class LiveSource: @unchecked Sendable {
 
     func finish() async {
         continuation.finish()
-        try? await analyzer.finalizeAndFinishThroughEndOfInput()
+        let analyzer = lock.withLock { self.analyzer }
+        try? await analyzer?.finalizeAndFinishThroughEndOfInput()
         await results?.value
     }
 

@@ -46,6 +46,8 @@ enum Preferences {
         static let autoTranscription = "autoTranscription"
         static let transcriptionLocale = "transcriptionLocale"
         static let summarizesTranscript = "summarizesTranscript"
+        static let translatesEnglish = "translatesEnglish"
+        static let bilingualTranscriptionMigrated = "bilingualTranscriptionMigrated"
         static let usesScreenVocabulary = "usesScreenVocabulary"
         static let separatesSpeakers = "separatesSpeakers"
         static let ownSpeakerName = "ownSpeakerName"
@@ -371,9 +373,25 @@ enum Preferences {
     static var transcriptionLanguage: TranscriptionLanguage {
         get {
             guard let raw = defaults.string(forKey: Key.transcriptionLocale) else { return .default }
+            // 「日本語と英語」ができる前は「日本語」が既定で、設定の画面を開くだけで保存されていた。
+            // 選んだのではなく既定のままだった人が大半なので、一度だけ「日本語と英語」へ移す（Issue #34）。
+            if raw == TranscriptionLanguage.japanese.rawValue, !defaults.bool(forKey: Key.bilingualTranscriptionMigrated) {
+                defaults.set(true, forKey: Key.bilingualTranscriptionMigrated)
+                defaults.set(TranscriptionLanguage.japaneseAndEnglish.rawValue, forKey: Key.transcriptionLocale)
+                return .japaneseAndEnglish
+            }
             return TranscriptionLanguage(rawValue: raw) ?? .default
         }
-        set { defaults.set(newValue.rawValue, forKey: Key.transcriptionLocale) }
+        set {
+            defaults.set(true, forKey: Key.bilingualTranscriptionMigrated)
+            defaults.set(newValue.rawValue, forKey: Key.transcriptionLocale)
+        }
+    }
+
+    /// 英語の発言に日本語訳をつけるか（既定は ON。Issue #33）。
+    static var translatesEnglish: Bool {
+        get { defaults.object(forKey: Key.translatesEnglish) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.translatesEnglish) }
     }
 
     /// 文字起こしのあとに重要事項と TODO のサマリーを作るか（既定は ON）。
